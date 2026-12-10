@@ -3068,93 +3068,94 @@
   }
 
   function serializeWorldForSave(world) {
-    const savedSummaryCache = world._summaryCache;
-    const savedStateBuckets = world._stateBuckets;
-    const savedPowerCache = world._powerCache;
-    const savedReportsCache = world._reportsCache;
-    const savedPowerNetworks = world.powerNetworks;
-    delete world._summaryCache;
-    delete world._stateBuckets;
-    delete world._powerCache;
-    delete world._reportsCache;
-    delete world.powerNetworks;
-    let clone;
-    try {
-      clone = JSON.parse(JSON.stringify(world));
-    } finally {
-      if (savedSummaryCache) world._summaryCache = savedSummaryCache;
-      if (savedStateBuckets) world._stateBuckets = savedStateBuckets;
-      if (savedPowerCache) world._powerCache = savedPowerCache;
-      if (savedReportsCache) world._reportsCache = savedReportsCache;
-      if (savedPowerNetworks) world.powerNetworks = savedPowerNetworks;
+    if (!world || typeof world !== 'object') return '{}';
+    const rootStrip = new Set([
+      '_summaryCache', '_stateBuckets', '_powerCache', '_reportsCache',
+      'powerNetworks', '_lastDebutNpcsV260', '_capCityCacheV250',
+      '_inTick160', '_inEnsureDeepV150', '_inHandleSuccessionV250',
+      '_inSyncLegacyParliamentV260', '_v240Handled', 'globalFinance'
+    ]);
+    const npcStrip = new Set(['powerModel', 'powerSources', 'whyPowerBreakdown', 'epistemicState']);
+    const ancestors = [];
+    const statesMap = world.states;
+    const gfs = world.globalFinancialSystem;
+    const metricsObj = world.metrics;
+
+    const json = JSON.stringify(world, function (key, val) {
+      if (this === world && rootStrip.has(key)) return undefined;
+      if (gfs && this === gfs && key === 'recentCurrencyOps') return undefined;
+      if (this && this.resources12 && (key === '_negCacheV230' || (key === 'resources' && val === this.resources12))) {
+        return undefined;
+      }
+      if (this && this.positionId !== undefined && npcStrip.has(key)) return undefined;
+      if (metricsObj && this === metricsObj && key === 'tickTimesMs' && Array.isArray(val)) {
+        return val.slice(-20);
+      }
+      if (val === 0 && this && typeof this === 'object' && !Array.isArray(this) &&
+          this.tanks === undefined && this.fuel === undefined &&
+          this.aviationFuel === undefined && statesMap !== this) {
+        // Check if parent is an equipment sub-bag (numeric model counts)
+        if (this.HEMTT_Truck !== undefined || this.F35A !== undefined || this.M1A2_SepV3 !== undefined ||
+            Object.values(this).every((x) => typeof x === 'number')) {
+          return undefined;
+        }
+      }
+      if (typeof val === 'bigint') return Number(val);
+      if (typeof val === 'number' && !Number.isFinite(val)) return 0;
+      if (val instanceof Set) return Array.from(val);
+      if (val instanceof Map) return Object.fromEntries(val);
+      if (val && typeof val === 'object') {
+        while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
+          ancestors.pop();
+        }
+        if (ancestors.includes(val)) return undefined;
+        ancestors.push(val);
+      }
+      return val;
+    });
+    return json;
+  }
+
+  function rebindWorldAliases(world) {
+    if (!world || typeof world !== 'object') return world;
+    if (world.states && typeof world.states === 'object') {
+      Object.values(world.states).forEach((st) => {
+        if (!st || typeof st !== 'object') return;
+        if (st.resources12) {
+          st.resources = st.resources12;
+        }
+        if (st._negCacheV230 !== undefined) delete st._negCacheV230;
+      });
     }
-    delete clone.dynasties;
-    delete clone.navies;
-    delete clone.airForces;
-    delete clone.armies;
-    delete clone.militaryUnits;
-    delete clone.ships;
-    if (clone.metrics && clone.metrics.tickTimesMs) {
-      clone.metrics.tickTimesMs = clone.metrics.tickTimesMs.slice(-20);
+    if (world.globalFinancialSystem) {
+      world.globalFinance = world.globalFinancialSystem;
+      if (world.globalFinancialSystem.financialTransactionsLog) {
+        world.globalFinancialSystem.recentCurrencyOps = world.globalFinancialSystem.financialTransactionsLog;
+      }
     }
-    if (clone.chronicle && clone.chronicle.length > 100) {
-      clone.chronicle = clone.chronicle.slice(0, 100);
-    }
-    if (clone.logisticsLog && clone.logisticsLog.length > 60) {
-      clone.logisticsLog = clone.logisticsLog.slice(0, 60);
-    }
-    [...Object.values(clone.cities || {}), ...Object.values(clone.camps || {})].forEach((node) => {
-      if (node.equipment) {
-        Object.keys(node.equipment).forEach((cat) => {
-          Object.keys(node.equipment[cat] || {}).forEach((m) => {
-            if (!node.equipment[cat][m]) delete node.equipment[cat][m];
-          });
+    if (world._lastDebutNpcsV260 !== undefined) delete world._lastDebutNpcsV260;
+    if (!world.states || !world.states.EU) {
+      if (world.navies) {
+        delete world.navies.EU;
+        delete world.navies.NAVY_EU;
+      }
+      if (world.airForces) {
+        delete world.airForces.EU;
+        delete world.airForces.AF_EU;
+      }
+      if (world.armies) {
+        delete world.armies.ARMY_EU_1;
+        delete world.armies.ARMY_EU_2;
+      }
+      if (world.ships) {
+        Object.keys(world.ships).forEach((sid) => {
+          if (world.ships[sid] && world.ships[sid].stateId === 'EU') {
+            delete world.ships[sid];
+          }
         });
       }
-    });
-    if (clone.intelligenceOps && clone.intelligenceOps.length > 40) {
-      clone.intelligenceOps = clone.intelligenceOps.slice(0, 40);
     }
-    if (clone.storyHighlights && clone.storyHighlights.length > 40) {
-      clone.storyHighlights = clone.storyHighlights.slice(0, 40);
-    }
-    Object.values(clone.npcs || {}).forEach((npc) => {
-      delete npc.powerModel;
-      delete npc.powerSources;
-      delete npc.whyPowerBreakdown;
-      delete npc.epistemicState;
-      if (npc.playerEdited) return;
-      delete npc.formalPosition; delete npc.formalAuthority; delete npc.simTier;
-      delete npc.competence; delete npc.strategicAbility; delete npc.administrativeAbility;
-      delete npc.militaryAbility; delete npc.diplomaticAbility; delete npc.intelligenceAbility;
-      delete npc.ideology; delete npc.corruptionRisk; delete npc.legitimacy;
-      delete npc.fear; delete npc.trust; delete npc.officersLoyal; delete npc.troopsLoyal;
-      delete npc.politicalPower; delete npc.militaryInfluence; delete npc.economicInfluence;
-      delete npc.bureaucraticInfluence; delete npc.publicSupport; delete npc.institutionalControl;
-      delete npc.factionPower; delete npc.networkPower; delete npc.realInfluence;
-      delete npc.lastDecisionAction; delete npc.lastDecisionReason;
-      const t = npc.tier !== undefined ? npc.tier : 2;
-      if (npc.memories) npc.memories = t >= 3 ? npc.memories.slice(0, 2) : [];
-      if (npc.careerHistory) npc.careerHistory = npc.careerHistory.slice(-2).map((ch) => ({ year: ch.year, positionId: ch.positionId }));
-      if (npc.education) delete npc.education.specialty;
-      if (npc.personality) delete npc.personality.archetypeLabel;
-      delete npc.firstName; delete npc.lastName; delete npc.birthYear; delete npc.region;
-      delete npc.nationality; delete npc.stage; delete npc.authority;
-      delete npc.positionTitle; delete npc.occupation; delete npc.grievance;
-      delete npc.personalGoals; delete npc.humanThought; delete npc.shortTermGoal;
-      delete npc.longTermGoal; delete npc.careerPhase; delete npc._staggerOffset;
-      delete npc.militaryIdeology;
-      delete npc.economicIdeology;
-      delete npc.politicalIdeology;
-      delete npc.ambition; delete npc.loyalty; delete npc.integrity; delete npc.riskTolerance;
-      delete npc.planning; delete npc.leadership; delete npc.charisma; delete npc.discipline;
-      delete npc.politicalTrack; delete npc.militaryTrack; delete npc.adminTrack; delete npc.businessTrack;
-      if (t <= 2) {
-        delete npc.lastDecisionText;
-        delete npc.careerHistory;
-      }
-    });
-    return JSON.stringify(clone);
+    return world;
   }
 
   function runBenchmarkSuite(horizons = [30, 90, 180, 360, 1825, 3650]) {
@@ -3521,11 +3522,11 @@
       const st = world.states[npc.stateId];
       const baseSat = st ? Math.round((st.stability + st.approval) / 2) : 75;
       npc.satisfaction = Math.min(98, Math.max(20, baseSat + (rng ? rng.int(-15, 12) : 0)));
-      npc.grievance = Math.max(0, 100 - npc.satisfaction);
-      npc.coupReadiness = 0;
-      npc.secessionDesire = 0;
-      npc.humanThought = generateHumanThoughtText(world, npc);
     }
+    if (npc.grievance === undefined) npc.grievance = Math.max(0, 100 - npc.satisfaction);
+    if (npc.coupReadiness === undefined) npc.coupReadiness = 0;
+    if (npc.secessionDesire === undefined) npc.secessionDesire = 0;
+    if (!npc.humanThought) npc.humanThought = generateHumanThoughtText(world, npc);
   }
 
   function generateHumanThoughtText(world, npc) {
@@ -9014,7 +9015,9 @@
         if (!ch.note) ch.note = `ปฏิบัติงานในสังกัด ${npc.stateId}`;
       });
     }
-    ensureNPCHumanPsychology(world, npc, rng);
+    let _npcRng = null;
+    const getNpcRng = () => _npcRng || (_npcRng = new SeededRNG((((Number.isFinite(world.seed) ? world.seed : 2026) + hashStr(String(npc.id || '')) * 2654435761) >>> 0)));
+    ensureNPCHumanPsychology(world, npc, getNpcRng());
 
     if (npc._staggerOffset === undefined) npc._staggerOffset = hashStr(npc.id) % 7;
     if (!npc.nationality) npc.nationality = npc.stateId;
@@ -9031,24 +9034,24 @@
       npc.occupation = posDef ? posDef.title : npc.positionTitle || 'ข้าราชการ/เจ้าหน้าที่รัฐ';
     }
     // 4 Career Track Scores (Section 12)
-    if (npc.politicalTrack === undefined) npc.politicalTrack = npc.track === 'political' ? rng.int(65, 95) : rng.int(20, 55);
-    if (npc.militaryTrack === undefined) npc.militaryTrack = npc.track === 'military' ? rng.int(68, 96) : rng.int(15, 45);
-    if (npc.adminTrack === undefined) npc.adminTrack = (npc.track === 'civilian' || npc.track === 'political') ? rng.int(62, 92) : rng.int(25, 58);
-    if (npc.businessTrack === undefined) npc.businessTrack = npc.track === 'business' ? rng.int(68, 95) : rng.int(20, 52);
+    if (npc.politicalTrack === undefined) npc.politicalTrack = npc.track === 'political' ? getNpcRng().int(65, 95) : getNpcRng().int(20, 55);
+    if (npc.militaryTrack === undefined) npc.militaryTrack = npc.track === 'military' ? getNpcRng().int(68, 96) : getNpcRng().int(15, 45);
+    if (npc.adminTrack === undefined) npc.adminTrack = (npc.track === 'civilian' || npc.track === 'political') ? getNpcRng().int(62, 92) : getNpcRng().int(25, 58);
+    if (npc.businessTrack === undefined) npc.businessTrack = npc.track === 'business' ? getNpcRng().int(68, 95) : getNpcRng().int(20, 52);
 
     // Core Character Attributes (Section 12)
     if (npc.ambition === undefined) npc.ambition = npc.personality ? npc.personality.ambition : 65;
     if (npc.loyalty === undefined) npc.loyalty = npc.personality ? npc.personality.loyalty : 72;
     if (npc.planning === undefined) npc.planning = clamp(Math.round((npc.intelligence * 0.55) + (npc.knowledge.logistics * 0.45)), 35, 99);
     if (npc.leadership === undefined) npc.leadership = clamp(Math.round((npc.authority * 0.45) + (npc.experience.commandExp * 0.35) + 25), 35, 99);
-    if (npc.charisma === undefined) npc.charisma = clamp(rng.int(42, 94), 30, 99);
-    if (npc.discipline === undefined) npc.discipline = clamp(npc.track === 'military' ? rng.int(68, 96) : rng.int(50, 90), 30, 99);
+    if (npc.charisma === undefined) npc.charisma = clamp(getNpcRng().int(42, 94), 30, 99);
+    if (npc.discipline === undefined) npc.discipline = clamp(npc.track === 'military' ? getNpcRng().int(68, 96) : getNpcRng().int(50, 90), 30, 99);
     if (npc.integrity === undefined) npc.integrity = npc.personality ? npc.personality.integrity : 70;
     if (npc.riskTolerance === undefined) npc.riskTolerance = clamp(100 - (npc.personality ? npc.personality.caution : 50), 15, 95);
 
-    if (!npc.politicalIdeology) npc.politicalIdeology = (npc.personality && npc.personality.ideology) || rng.pick(['Constitutionalist', 'Reformist', 'Nationalist', 'Social-Democrat', 'Conservative', 'Pragmatist']);
-    if (!npc.militaryIdeology) npc.militaryIdeology = rng.pick(['Combined Arms Maneuver', 'Maritime & Air Deterrence', 'Precision Artillery & Missile', 'Territorial Defense', 'Network-Centric Warfare']);
-    if (!npc.economicIdeology) npc.economicIdeology = rng.pick(['Industrial State-Guided', 'Free-Market Export', 'Tech & Innovation-Led', 'Welfare & Infrastructure', 'Resource Sovereign']);
+    if (!npc.politicalIdeology) npc.politicalIdeology = (npc.personality && npc.personality.ideology) || getNpcRng().pick(['Constitutionalist', 'Reformist', 'Nationalist', 'Social-Democrat', 'Conservative', 'Pragmatist']);
+    if (!npc.militaryIdeology) npc.militaryIdeology = getNpcRng().pick(['Combined Arms Maneuver', 'Maritime & Air Deterrence', 'Precision Artillery & Missile', 'Territorial Defense', 'Network-Centric Warfare']);
+    if (!npc.economicIdeology) npc.economicIdeology = getNpcRng().pick(['Industrial State-Guided', 'Free-Market Export', 'Tech & Innovation-Led', 'Welfare & Infrastructure', 'Resource Sovereign']);
 
     if (!npc.personalGoals) {
       npc.personalGoals = [
@@ -9080,7 +9083,7 @@
         // 1. Superior / Subordinate or Mentor / Student
         if (i > 0 && head && head.id !== a.id && i <= 10) {
           const isSameFaction = a.faction === head.faction;
-          const relType = isSameFaction ? (a.track === 'political' ? 'political_partner' : 'ally') : (a.track === 'military' && a.ambition > 78 ? 'military_rival' : 'subordinate');
+          const relType = isSameFaction ? (a.track === 'political' ? 'politicalPartner' : 'ally') : (a.track === 'military' && a.ambition > 78 ? 'military_rival' : 'subordinate');
           a.relationships.push({ targetId: head.id, type: relType, strength: isSameFaction ? 78 : 55 });
         }
         // 2. Peer Rival or Ally in same track
@@ -9370,7 +9373,7 @@
         if (c.relationships) {
           const relToHead = c.relationships.find((r) => r.targetId === head.id);
           if (relToHead) {
-            if (['ally', 'friend', 'political_partner', 'mentor', 'family'].includes(relToHead.type)) score += 16;
+            if (['ally', 'friend', 'politicalPartner', 'political_partner', 'mentor', 'family'].includes(relToHead.type)) score += 16;
             if (['rival', 'enemy', 'military_rival'].includes(relToHead.type)) score -= 22;
           }
         }
@@ -13376,8 +13379,19 @@
       delete world.armies.ARMY_EU_1;
       delete world.armies.ARMY_EU_2;
     }
-    if (world.navies) delete world.navies.NAVY_EU;
-    if (world.airForces) delete world.airForces.AF_EU;
+    if (world.navies) {
+      delete world.navies.EU;
+      delete world.navies.NAVY_EU;
+    }
+    if (world.airForces) {
+      delete world.airForces.EU;
+      delete world.airForces.AF_EU;
+    }
+    if (world.ships) {
+      Object.keys(world.ships).forEach((sid) => {
+        if (world.ships[sid] && world.ships[sid].stateId === 'EU') delete world.ships[sid];
+      });
+    }
     if (world.powerNetworks) delete world.powerNetworks.EU;
     if (world.militaryUnits) {
       Object.keys(world.militaryUnits).forEach((uid) => {
@@ -17123,8 +17137,20 @@
     const pos = st.positions || {};
     const getValidNpc = (id) => (id && world.npcs && world.npcs[id] && world.npcs[id].alive && !world.npcs[id].retired) ? world.npcs[id] : null;
     if (st._negCacheV230 && (world.tick - st._negCacheV230.tick) < 30) {
-      const c = st._negCacheV230.res;
-      if ((!c.headId || getValidNpc(c.headId)) && (!c.chiefId || getValidNpc(c.chiefId))) return c;
+      const c = st._negCacheV230.res || st._negCacheV230;
+      const headCached = getValidNpc(c.headId);
+      const chiefCached = getValidNpc(c.chiefId);
+      const hardlinerCached = getValidNpc(c.hardlinerId);
+      if ((!c.headId || headCached) && (!c.chiefId || chiefCached) && (!c.hardlinerId || hardlinerCached)) {
+        return {
+          headId: c.headId || null,
+          chiefId: c.chiefId || null,
+          hardlinerId: c.hardlinerId || null,
+          head: headCached,
+          chief: chiefCached,
+          hardliner: hardlinerCached
+        };
+      }
     }
 
     let head = getValidNpc(pos.HEAD_OF_STATE) || getValidNpc(pos.PRIME_MINISTER);
@@ -17152,7 +17178,12 @@
       chief,
       hardliner
     };
-    st._negCacheV230 = { tick: world.tick || 0, res: resObj };
+    st._negCacheV230 = {
+      tick: world.tick || 0,
+      headId: resObj.headId,
+      chiefId: resObj.chiefId,
+      hardlinerId: resObj.hardlinerId
+    };
     return resObj;
   }
 
@@ -26492,7 +26523,7 @@
 
         ch.npcId = newNpc.id;
         ch.name = newNpc.name;
-        if (world._lastDebutNpcsV260) world._lastDebutNpcsV260.push(newNpc);
+        if (world._lastDebutNpcsV260) world._lastDebutNpcsV260.push(newNpc.id);
         if (!house.memberIds.includes(newNpc.id)) house.memberIds.push(newNpc.id);
 
         if (typeof ensureNPCDeepProfileV170 === 'function') ensureNPCDeepProfileV170(world, newNpc, rng);
@@ -31975,6 +32006,12 @@
     if (!world.partyV260.stats.foundedByCounts) world.partyV260.stats.foundedByCounts = {};
     if (!Array.isArray(world.partyV260.interferences)) world.partyV260.interferences = [];
 
+    Object.values(world.states).forEach((st) => {
+      if (st && typeof st === 'object') {
+        Object.defineProperty(st, '_worldRefV260', { value: world, enumerable: false, writable: true, configurable: true });
+      }
+    });
+
     // Fast path when already bootstrapped
     if (world.partyV260._bootstrapped) {
       let needBoot = false;
@@ -34935,7 +34972,7 @@
             if (npc.relationships.length < 20) {
               npc.relationships.push({
                 targetId: p.leaderId,
-                type: 'political_partner',
+                type: 'politicalPartner',
                 strength: 58,
                 trust: 64,
                 loyalty: 66,
@@ -36614,34 +36651,39 @@
     const _origRunAnnualKinCycleV260 = runAnnualKinCycleV250;
     runAnnualKinCycleV250 = function (world, rngInstance = null) {
       const res = _origRunAnnualKinCycleV260(world, rngInstance);
-      if (world && world.npcs && world.partyV260) {
-        const rng = rngInstance || new SeededRNG(((world.seed || 2026) + (world.tick || 1) * 1399) >>> 0);
-        const debutList = Array.isArray(world._lastDebutNpcsV260) && world._lastDebutNpcsV260.length > 0
-          ? world._lastDebutNpcsV260
-          : [];
-        for (let i = 0; i < debutList.length; i++) {
-          const npc = debutList[i];
-          if (!npc || !npc.alive || npc.partyId) continue;
-          if (!npc._heirPartyCheckedV260 && npc.kinV250 && (npc.kinV250.fatherId || npc.kinV250.motherId)) {
-            npc._heirPartyCheckedV260 = true;
-            const parent = world.npcs[npc.kinV250.fatherId] || world.npcs[npc.kinV250.motherId];
-            if (parent && parent.partyId) {
-              assignHeirPartyInheritanceV260(world, npc, parent, rng);
+      try {
+        if (world && world.npcs && world.partyV260) {
+          const rng = rngInstance || new SeededRNG(((world.seed || 2026) + (world.tick || 1) * 1399) >>> 0);
+          const debutList = Array.isArray(world._lastDebutNpcsV260) && world._lastDebutNpcsV260.length > 0
+            ? world._lastDebutNpcsV260
+            : [];
+          for (let i = 0; i < debutList.length; i++) {
+            const item = debutList[i];
+            const npc = typeof item === 'string' ? world.npcs[item] : (item && item.id ? world.npcs[item.id] : item);
+            if (!npc || !npc.alive || npc.partyId) continue;
+            if (!npc._heirPartyCheckedV260 && npc.kinV250 && (npc.kinV250.fatherId || npc.kinV250.motherId)) {
+              npc._heirPartyCheckedV260 = true;
+              const parent = world.npcs[npc.kinV250.fatherId] || world.npcs[npc.kinV250.motherId];
+              if (parent && parent.partyId) {
+                assignHeirPartyInheritanceV260(world, npc, parent, rng);
+              }
             }
-          }
-          if (npc.track === 'political' && !npc.partyId && !npc.partyRole) {
-            const stParties = getActivePartiesOfStateV260(world, npc.stateId, false).filter((p) => (p.memberIds || []).length < 60);
-            if (stParties.length > 0) {
-              stParties.sort((a, b) => computeNpcPartyCompatibilityV260(world, npc, b) - computeNpcPartyCompatibilityV260(world, npc, a));
-              const chosen = stParties[0];
-              chosen.memberIds.push(npc.id);
-              npc.partyId = chosen.id;
-              npc.partyRole = 'MEMBER';
-            } else {
-              npc.partyRole = 'independent';
+            if (npc.track === 'political' && !npc.partyId && !npc.partyRole) {
+              const stParties = getActivePartiesOfStateV260(world, npc.stateId, false).filter((p) => (p.memberIds || []).length < 60);
+              if (stParties.length > 0) {
+                stParties.sort((a, b) => computeNpcPartyCompatibilityV260(world, npc, b) - computeNpcPartyCompatibilityV260(world, npc, a));
+                const chosen = stParties[0];
+                chosen.memberIds.push(npc.id);
+                npc.partyId = chosen.id;
+                npc.partyRole = 'MEMBER';
+              } else {
+                npc.partyRole = 'independent';
+              }
             }
           }
         }
+      } finally {
+        if (world) world._lastDebutNpcsV260 = [];
       }
       return res;
     };
@@ -41198,6 +41240,7 @@
     if (!world || !world.states) return world;
     _origMigrateWorldV270(world);
     ensureWorldSystemsV270(world);
+    rebindWorldAliases(world);
     return world;
   };
 
