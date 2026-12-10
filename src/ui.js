@@ -7231,7 +7231,6 @@
     // -----------------------------------------------------------------------
     else if (resolved.type === 'war') {
       const w = d;
-      Engine.ensureWarCampaignsAndBattles(world, w);
       const atk = w.attackerPotential || Engine.calculateStateCombatPotential(world, w.attackerId);
       const def = w.defenderPotential || Engine.calculateStateCombatPotential(world, w.defenderId);
       const battles = (w.battleIds || []).map((id) => world.battles[id]).filter(Boolean);
@@ -7241,7 +7240,6 @@
       bodyHtml = `
         <div class="space-y-4 text-xs">
           ${(() => {
-            Engine.ensureWarMultiFrontsV200(world, w);
             const iaA = w.intelAssessment?.[w.attackerId];
             const iaB = w.intelAssessment?.[w.defenderId];
             return `
@@ -7410,7 +7408,7 @@
         </div>
       `;
         } else if (resolved.type === 'alliance') {
-      if (Engine.ensureLivingAlliancesAndResistanceV210) Engine.ensureLivingAlliancesAndResistanceV210(world);
+      if ((!world.alliances || world.alliances.length === 0) && Engine.ensureLivingAlliancesAndResistanceV210) Engine.ensureLivingAlliancesAndResistanceV210(world);
       const al = d;
       const catMeta = (Engine.ALLIANCE_CATEGORIES_V210 || {})[al.category] || { label: al.type };
       const targetSt = al.targetHegemonId ? world.states[al.targetHegemonId] : null;
@@ -7476,7 +7474,6 @@
         </div>
       `;
     } else if (resolved.type === 'company') {
-      Engine.enrichCompaniesConnectionV200(world);
       const co = d;
       bodyHtml = `
         <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2.5 text-xs">
@@ -8111,7 +8108,6 @@
   function renderWarsWindow() {
     const box = document.getElementById('warsWindowBody');
     if (!box) return;
-    if (Engine.ensureCoalitionTheaterCommandsV210) Engine.ensureCoalitionTheaterCommandsV210(world);
 
     const wars = world.wars || [];
     const statesList = Object.values(world.states).filter((s) => !s.isExiled);
@@ -8131,8 +8127,6 @@
           <p class="text-xs text-slate-400 max-w-2xl mx-auto">คุณสามารถกดปุ่มจำลองจุดปะทะยุทธศาสตร์ (Flashpoints) ด้านบน หรือเลือกคู่สงครามเพื่อทดสอบ <b>ระบบผู้บัญชาการกองกำลังผสมพหุชาติ (Multinational Coalition Theater Command)</b> และดูรายละเอียดสมรภูมิรบทั้งหมดได้ทันที</p>
         </div>`
       : wars.map((w) => {
-          Engine.ensureWarMultiFrontsV200(world, w);
-          Engine.ensureWarCampaignsAndBattles(world, w);
           const stA = world.states[w.attackerId];
           const stB = world.states[w.defenderId];
           const atkCmd = w.attackerCoalitionCommand || (world.theaterCommands || {})[`THEATER_${w.id}_ATTACKER`];
@@ -8302,8 +8296,7 @@
   function renderAlliancesWindow() {
     const box = document.getElementById('alliancesWindowBody');
     if (!box) return;
-    if (Engine.ensureLivingAlliancesAndResistanceV210) Engine.ensureLivingAlliancesAndResistanceV210(world);
-    if (Engine.calculateStateThreatPerceptionsV210) Engine.calculateStateThreatPerceptionsV210(world);
+    if ((!world.alliances || world.alliances.length === 0) && Engine.ensureLivingAlliancesAndResistanceV210) Engine.ensureLivingAlliancesAndResistanceV210(world);
 
     const catFilter = uiState.allianceCategoryFilter || 'ALL';
     const categories = Engine.ALLIANCE_CATEGORIES_V210 || {};
@@ -8675,15 +8668,14 @@
       date: world.dateString || '2026-01-01',
       year: world.year || 2026,
       category,
-      stateId: stateId || 'TH',
+      stateId: stateId || null,
       secondStateId: secondStateId || null,
       headline: headline || `แฟ้มวิเคราะห์เจาะลึก (${category})`,
       text: rawText || headline || 'รายงานวิเคราะห์สถานการณ์เชิงลึก',
-      rawText: rawText || headline || 'รายงานวิเคราะห์สถานการณ์เชิงลึก'
+      rawText: rawText || headline || 'รายงานวิเคราะห์สถานการณ์เชิงลึก',
+      _ephemeral: true
     };
-    world.chronicle.unshift(synEv);
-    if (Engine.enrichChronicleEventV220) Engine.enrichChronicleEventV220(world, synEv);
-    openChronicleDeepReportModalV220(synEv.id);
+    openChronicleDeepReportModalV220(synEv);
   }
 
   function renderSummitWindow() {
@@ -9953,6 +9945,8 @@
     }
     if (!rep) return;
 
+    const isEphemeral = Boolean(evOrId && typeof evOrId === 'object' && evOrId._ephemeral);
+    const modalSource = (evOrId && typeof evOrId === 'object') ? evOrId : rep.id;
     uiState.activeChronReportId = rep.id;
     if (preferredMode && preferredMode !== 'combat' && preferredMode !== 'all') {
       uiState.chronReportPerspective = preferredMode;
@@ -9973,7 +9967,7 @@
     modal.classList.remove('hidden');
 
     const renderModalInner = () => {
-      const currentRep = Engine.getChronicleDeepReportV220(world, uiState.activeChronReportId);
+      const currentRep = isEphemeral ? rep : (Engine.getChronicleDeepReportV220(world, modalSource) || rep);
       modal.innerHTML = `
         <div class="w-full max-w-5xl bg-slate-900 border-2 border-sky-500/60 rounded-2xl shadow-2xl overflow-hidden my-2 sm:my-6">
           <!-- Sticky Modal Top Bar -->
@@ -9983,9 +9977,9 @@
               <span class="text-xs text-slate-300 truncate hidden sm:inline">${currentRep ? currentRep.headline : ''}</span>
             </div>
             <div class="flex items-center gap-1.5">
-              <button type="button" id="btnOpenChronReportAsEntityPage" class="px-2.5 py-1 rounded-lg bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/40 text-xs font-bold transition">
+              ${isEphemeral ? '' : `<button type="button" id="btnOpenChronReportAsEntityPage" class="px-2.5 py-1 rounded-lg bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/40 text-xs font-bold transition">
                 📄 เปิดเป็นหน้าแฟ้มหลัก (Entity Page)
-              </button>
+              </button>`}
               <button type="button" id="btnCloseChronReportModal" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition">
                 ✕ ปิดหน้าต่างอ่าน
               </button>
@@ -11180,7 +11174,7 @@
     const activeTab = uiState.npcProfileTabV270 || 'actions';
     const actionLogs = Array.isArray(n.actionLogV270) ? n.actionLogV270.slice(0, 20) : [];
     const myComps = (world.companies || []).filter((c) => c && !c.bankruptV270 && (c.founderId === n.id || c.ceoId === n.id || (c.ownersV270 || []).some((o) => o.npcId === n.id)));
-    const lp = n.lifePathV270 || (typeof Engine.decideLifePathV270 === 'function' ? Engine.decideLifePathV270(world, n, null, { silent: true }) : null);
+    const lp = n.lifePathV270 || (typeof Engine.decideLifePathV270 === 'function' ? Engine.decideLifePathV270(world, n, null, { silent: true, readOnly: true }) : null);
     const parentIds = n.parentIds || n.kinV250?.parentIds || [];
     const childIds = n.kinV250?.childrenIds || [];
 

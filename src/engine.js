@@ -4368,9 +4368,9 @@
   getStateSummaryMetrics = function (world, stateId) {
     const res = _origGetStateSummaryMetricsV120(world, stateId);
     if (!res) return null;
-    ensureStateParliamentAndStrategicStatus(world, res.state);
-    if (res.state.nuclear && res.state.nuclear.warheads > 0) {
-      res.militaryPowerScore += Math.min(2500, res.state.nuclear.warheads * 8);
+    const warheads = res.state?.nuclear?.warheads || 0;
+    if (warheads > 0) {
+      return { ...res, militaryPowerScore: res.militaryPowerScore + Math.min(2500, warheads * 8) };
     }
     return res;
   };
@@ -7531,7 +7531,6 @@
     const p = _origCalcPotentialV160(world, stateId);
     const st = world.states[stateId];
     if (!st) return p;
-    if (!st.techBranches) ensureStateWorldSystems(world, st);
     const mult = techMultiplier(st) * (st.isExiled ? 0 : 1);
     p.techMultiplierPct = Math.round(mult * 100);
     p.landPower = Math.round(p.landPower * mult);
@@ -10228,11 +10227,11 @@
     const p = _origCalcPotentialV170(world, stateId);
     const st = world.states[stateId];
     if (!st) return p;
-    if (!st.militaryReadiness) ensureStateDeepProfileV170(world, st);
     // Apply doctrine, readiness, fuel/ammo & space intelligence modifiers (Sections 31, 32, 44)
     const mr = st.militaryReadiness;
-    const readinessMod = clamp(0.65 + (mr.overallScore / 100) * 0.45, 0.45, 1.25);
-    const doc = st.doctrineType;
+    const overallScore = mr && Number.isFinite(mr.overallScore) ? mr.overallScore : 80;
+    const readinessMod = clamp(0.65 + (overallScore / 100) * 0.45, 0.45, 1.25);
+    const doc = st.doctrineType || 'Combined Arms';
     const landDocMod = ['Mechanized', 'Offensive', 'Attritional'].includes(doc) ? 1.08 : 1.0;
     const airDocMod = ['Air Superiority', 'Missile-centric', 'Expeditionary'].includes(doc) ? 1.10 : 1.0;
     const navDocMod = ['Naval Power', 'Expeditionary'].includes(doc) ? 1.12 : 1.0;
@@ -39575,7 +39574,7 @@
   function computeLifePathScoresV270(world, person, opts = {}) {
     const stId = opts.stateId || person.stateId || 'TH';
     const st = (world && world.states && world.states[stId]) || (world && world.states && Object.values(world.states)[0]);
-    if (st && !st.needsV270) computeStateNeedsV270(world, st, { silent: true });
+    if (st && !st.needsV270 && !opts.readOnly) computeStateNeedsV270(world, st, { silent: true });
     const needs = (st && st.needsV270) || {};
 
     const tr = person.traits || {
@@ -39792,13 +39791,22 @@
 
   function decideLifePathV270(world, person, rngInstance = null, opts = {}) {
     if (!world || !person) return null;
-    ensureLifePathStateV270(world);
+    const isReadOnly = Boolean(opts && (opts.readOnly || opts.dryRun));
+    if (!isReadOnly) ensureLifePathStateV270(world);
     const rng = rngInstance || new SeededRNG(((world.seed || 2026) + (world.tick || 1) * 8803 + hashStr(String(person.id || person.name || 'P'))) >>> 0);
 
     const { scores, reasonsByPath, effWealthM, house, st } = computeLifePathScoresV270(world, person, opts);
-    // Softmax with temperature 12
-    const dec = decideV270(world, person, scores, [], rng, 12);
-    const choice = dec.choice || 'CIVIL_SERVICE';
+    let choice = 'CIVIL_SERVICE';
+    if (isReadOnly) {
+      let bestScore = -Infinity;
+      Object.keys(scores || {}).forEach((k) => {
+        if (scores[k] > bestScore) { bestScore = scores[k]; choice = k; }
+      });
+    } else {
+      // Softmax with temperature 12
+      const dec = decideV270(world, person, scores, [], rng, 12);
+      choice = dec.choice || 'CIVIL_SERVICE';
+    }
     const mainReason = reasonsByPath[choice] || 'เลือกตามความถนัดและความต้องการของประเทศ';
     const topNeed = st ? getTopNeedsV270(world, st.id, 1)[0] : null;
     const reasonsTh = [
@@ -39826,6 +39834,7 @@
       choice,
       reasonTh: mainReason
     });
+    if (isReadOnly) return lifePathRecord;
     person.lifePathV270 = lifePathRecord;
 
     // If person is an NPC (or being finalized as an NPC), set track, positionId, memories, and hooks
