@@ -413,7 +413,7 @@
   ];
 
   const ALLIANCE_TYPES = [
-    'Collective Defence',
+    'Collective Defense',
     'Military',
     'Defensive',
     'Offensive',
@@ -2644,28 +2644,116 @@
     }
   }
 
-  function unassignNPCFromPosts(world, npc) {
-    const st = world.states[npc.stateId];
-    if (st) {
+  function sanitizeEditNumber(val, fallback, min = -Infinity, max = Infinity, integer = false) {
+    const fb = Number.isFinite(Number(fallback)) ? Number(fallback) : (Number.isFinite(min) ? min : 0);
+    if (val === '' || val === null || val === undefined || typeof val === 'boolean' || (typeof val === 'string' && val.trim() === '')) {
+      const cfb = clamp(fb, min, max);
+      return integer ? Math.round(cfb) : cfb;
+    }
+    const n = Number(val);
+    if (!Number.isFinite(n)) {
+      const cfb = clamp(fb, min, max);
+      return integer ? Math.round(cfb) : cfb;
+    }
+    const clamped = clamp(n, min, max);
+    return integer ? Math.round(clamped) : clamped;
+  }
+
+  function unassignNPCFromPosts(world, npc, opts = {}) {
+    if (!world || !npc) return;
+    const st = world.states && world.states[npc.stateId];
+    if (st && st.positions) {
       Object.keys(st.positions).forEach((k) => {
         if (st.positions[k] === npc.id) {
           st.positions[k] = null;
           st.vacancyDirty = true;
         }
       });
+      if (!opts.keepPoliticalHouseRoles && Array.isArray(st.factions)) {
+        st.factions.forEach((f) => {
+          if (!f) return;
+          if (f.leaderId === npc.id) f.leaderId = null;
+          if (f.leaderNpcId === npc.id) f.leaderNpcId = null;
+        });
+      }
     }
-    Object.values(world.cities).forEach((c) => {
-      if (c.governorId === npc.id) c.governorId = null;
+    Object.values(world.cities || {}).forEach((c) => {
+      if (c && c.governorId === npc.id) c.governorId = null;
     });
-    Object.values(world.camps).forEach((c) => {
-      if (c.commanderId === npc.id) c.commanderId = null;
+    Object.values(world.camps || {}).forEach((c) => {
+      if (c && c.commanderId === npc.id) c.commanderId = null;
     });
-    Object.values(world.carriers).forEach((c) => {
-      if (c.commanderId === npc.id) c.commanderId = null;
+    Object.values(world.carriers || {}).forEach((c) => {
+      if (c && c.commanderId === npc.id) c.commanderId = null;
     });
-    world.companies.forEach((co) => {
-      if (co.ceoId === npc.id) co.ceoId = null;
+    (world.companies || []).forEach((co) => {
+      if (co && co.ceoId === npc.id) co.ceoId = null;
     });
+    Object.values(world.armies || {}).forEach((ar) => {
+      if (ar && ar.commanderId === npc.id) ar.commanderId = null;
+    });
+    Object.values(world.militaryUnits || {}).forEach((u) => {
+      if (u && u.commanderId === npc.id) u.commanderId = null;
+    });
+    npc.assignedNodeId = null;
+    if (!opts.keepPoliticalHouseRoles) {
+      if (world.partyV260 && world.partyV260.parties) {
+        Object.values(world.partyV260.parties).forEach((p) => {
+          if (!p) return;
+          if (p.leaderId === npc.id) {
+            p.leaderId = null;
+            if (npc.partyRole === 'LEADER') npc.partyRole = 'FORMER_LEADER';
+          }
+          if (p.deputyId === npc.id) p.deputyId = null;
+        });
+      }
+      if (world.kinV250 && world.kinV250.houses) {
+        Object.values(world.kinV250.houses).forEach((h) => {
+          if (h && h.headOfHouseId === npc.id) {
+            const members = (h.memberIds || [])
+              .map((id) => world.npcs && world.npcs[id])
+              .filter((m) => m && m.id !== npc.id && m.alive);
+            const replacement = members.find((m) => !m.retired) || members[0] || null;
+            h.headOfHouseId = replacement ? replacement.id : null;
+          }
+        });
+      }
+    }
+  }
+
+  function assignNPCPositionSafe(world, npc, newPosId, assignedNodeId = null) {
+    if (!world || !npc || !POSITION_MATRIX[newPosId]) return { ok: false, reason: 'Invalid position or NPC' };
+    const st = world.states && world.states[npc.stateId];
+    if (st && st.positions && st.positions[newPosId] && st.positions[newPosId] !== npc.id) {
+      const prevHolder = world.npcs && world.npcs[st.positions[newPosId]];
+      if (prevHolder) {
+        unassignNPCFromPosts(world, prevHolder, { keepPoliticalHouseRoles: true });
+        prevHolder.positionId = 'SENIOR_OFFICIAL';
+        prevHolder.positionTitle = POSITION_MATRIX.SENIOR_OFFICIAL ? POSITION_MATRIX.SENIOR_OFFICIAL.title : 'Senior Official';
+        prevHolder.authority = POSITION_MATRIX.SENIOR_OFFICIAL ? POSITION_MATRIX.SENIOR_OFFICIAL.authority : 35;
+        prevHolder._powerDirty = true;
+      }
+    }
+    unassignNPCFromPosts(world, npc, { keepPoliticalHouseRoles: true });
+    promoteNPC(world, npc, newPosId, assignedNodeId);
+    if (st && st.positions && st.positions[newPosId] !== undefined) {
+      st.positions[newPosId] = npc.id;
+    }
+    if (assignedNodeId) {
+      if (world.cities && world.cities[assignedNodeId] && newPosId === 'CITY_GOVERNOR') {
+        world.cities[assignedNodeId].governorId = npc.id;
+      } else if (world.camps && world.camps[assignedNodeId] && newPosId === 'BASE_COMMANDER') {
+        world.camps[assignedNodeId].commanderId = npc.id;
+      } else if (world.carriers && world.carriers[assignedNodeId] && newPosId === 'CARRIER_ADMIRAL') {
+        world.carriers[assignedNodeId].commanderId = npc.id;
+      } else if (world.armies && world.armies[assignedNodeId]) {
+        world.armies[assignedNodeId].commanderId = npc.id;
+      }
+    }
+    if (st && typeof analyzeStatePowerNetwork === 'function') {
+      analyzeStatePowerNetwork(world, st.id);
+    }
+    return { ok: true, npc, positionId: newPosId };
   }
 
   function fillInstitutionalVacancies(world, rng) {
@@ -2843,26 +2931,32 @@
     const node = world.cities[nodeId] || world.camps[nodeId];
     if (!node) return { ok: false, reason: 'Node not found' };
     const st = world.states[node.stateId];
+    if (!st) return { ok: false, reason: 'State not found' };
 
-    node.supplies.fuel += 18000;
-    node.supplies.ammo += 16000;
-    node.supplies.rations += 15000;
-    node.supplies.spareParts += 8000;
+    if (!node.supplies) node.supplies = { fuel: 0, ammo: 0, rations: 0, spareParts: 0 };
+    node.supplies.fuel = sanitizeEditNumber(sanitizeEditNumber(node.supplies.fuel, 0, 0, 1e7, true) + 18000, 18000, 0, 1e7, true);
+    node.supplies.ammo = sanitizeEditNumber(sanitizeEditNumber(node.supplies.ammo, 0, 0, 1e7, true) + 16000, 16000, 0, 1e7, true);
+    node.supplies.rations = sanitizeEditNumber(sanitizeEditNumber(node.supplies.rations, 0, 0, 1e7, true) + 15000, 15000, 0, 1e7, true);
+    node.supplies.spareParts = sanitizeEditNumber(sanitizeEditNumber(node.supplies.spareParts, 0, 0, 1e7, true) + 8000, 8000, 0, 1e7, true);
 
     if (node.equipment) {
-      node.equipment.tanks[st.primaryTank] = (node.equipment.tanks[st.primaryTank] || 0) + 280;
-      node.equipment.apcs[st.primaryAPC] = (node.equipment.apcs[st.primaryAPC] || 0) + 320;
-      node.equipment.artillery[st.primaryArtillery] = (node.equipment.artillery[st.primaryArtillery] || 0) + 140;
-      node.equipment.airDefense[st.primarySAM] = (node.equipment.airDefense[st.primarySAM] || 0) + 60;
-      node.equipment.aircraft[st.primaryFighter] = (node.equipment.aircraft[st.primaryFighter] || 0) + 45;
-      node.equipment.aircraft[st.primaryCarrierFighter] = (node.equipment.aircraft[st.primaryCarrierFighter] || 0) + 25;
+      ['tanks', 'apcs', 'artillery', 'airDefense', 'aircraft'].forEach((k) => {
+        if (!node.equipment[k]) node.equipment[k] = {};
+      });
+      node.equipment.tanks[st.primaryTank] = sanitizeEditNumber(sanitizeEditNumber(node.equipment.tanks[st.primaryTank], 0, 0, 1e5, true) + 280, 280, 0, 1e5, true);
+      node.equipment.apcs[st.primaryAPC] = sanitizeEditNumber(sanitizeEditNumber(node.equipment.apcs[st.primaryAPC], 0, 0, 1e5, true) + 320, 320, 0, 1e5, true);
+      node.equipment.artillery[st.primaryArtillery] = sanitizeEditNumber(sanitizeEditNumber(node.equipment.artillery[st.primaryArtillery], 0, 0, 1e5, true) + 140, 140, 0, 1e5, true);
+      node.equipment.airDefense[st.primarySAM] = sanitizeEditNumber(sanitizeEditNumber(node.equipment.airDefense[st.primarySAM], 0, 0, 1e5, true) + 60, 60, 0, 1e5, true);
+      node.equipment.aircraft[st.primaryFighter] = sanitizeEditNumber(sanitizeEditNumber(node.equipment.aircraft[st.primaryFighter], 0, 0, 1e5, true) + 45, 45, 0, 1e5, true);
+      node.equipment.aircraft[st.primaryCarrierFighter] = sanitizeEditNumber(sanitizeEditNumber(node.equipment.aircraft[st.primaryCarrierFighter], 0, 0, 1e5, true) + 25, 25, 0, 1e5, true);
     }
 
-    Object.values(world.camps)
-      .filter((c) => c.stateId === st.id && c.id !== node.id)
+    Object.values(world.camps || {})
+      .filter((c) => c && c.stateId === st.id && c.id !== node.id)
       .forEach((c) => {
-        c.supplies.fuel = Math.min(c.supplies.fuel, 900);
-        c.supplies.ammo = Math.min(c.supplies.ammo, 850);
+        if (!c.supplies) c.supplies = { fuel: 0, ammo: 0, rations: 0, spareParts: 0 };
+        c.supplies.fuel = Math.min(sanitizeEditNumber(c.supplies.fuel, 0, 0, 1e7, true), 900);
+        c.supplies.ammo = Math.min(sanitizeEditNumber(c.supplies.ammo, 0, 0, 1e7, true), 850);
       });
 
     st.logisticsDirty = true;
@@ -2884,15 +2978,27 @@
   }
 
   function setDiplomaticStatus(world, stateAId, stateBId, newStatus) {
-    if (stateAId === stateBId) return;
+    if (!world || stateAId === stateBId) return { ok: false, reason: 'Invalid states' };
     const stA = world.states[stateAId];
     const stB = world.states[stateBId];
-    if (!stA || !stB) return;
+    if (!stA || !stB) return { ok: false, reason: 'State not found' };
 
     const scoreMap = { Alliance: 90, Peace: 60, Truce: 45, Hostile: 25, War: 5 };
-    stA.relations[stateBId] = { status: newStatus, score: scoreMap[newStatus] || 50 };
-    stB.relations[stateAId] = { status: newStatus, score: scoreMap[newStatus] || 50 };
+    const nextScore = scoreMap[newStatus] ?? 50;
+    if (!stA.relations) stA.relations = {};
+    if (!stB.relations) stB.relations = {};
+    if (!stA.relations[stateBId] || typeof stA.relations[stateBId] !== 'object') stA.relations[stateBId] = {};
+    if (!stB.relations[stateAId] || typeof stB.relations[stateAId] !== 'object') stB.relations[stateAId] = {};
+    stA.relations[stateBId].status = newStatus;
+    stA.relations[stateBId].score = nextScore;
+    stB.relations[stateAId].status = newStatus;
+    stB.relations[stateAId].score = nextScore;
+    if (typeof syncDiplomaticTierV200 === 'function') {
+      syncDiplomaticTierV200(stA.relations[stateBId]);
+      syncDiplomaticTierV200(stB.relations[stateAId]);
+    }
 
+    if (!Array.isArray(world.wars)) world.wars = [];
     const existingWarIdx = world.wars.findIndex(
       (w) =>
         (w.attackerId === stateAId && w.defenderId === stateBId) ||
@@ -2902,7 +3008,7 @@
     if (newStatus === 'War') {
       if (existingWarIdx === -1) {
         world.wars.push({
-          id: `WAR_${stateAId}_${stateBId}_${world.year}`,
+          id: `WAR_${stateAId}_${stateBId}_${world.year}_${++world.nextId}`,
           name: `สงคราม ${stA.shortName}–${stB.shortName} (${world.year})`,
           attackerId: stateAId,
           defenderId: stateBId,
@@ -2921,10 +3027,44 @@
       addChronicle(world, 'WAR', `🔥 ประกาศสถานะสงครามระหว่าง ${stA.name} และ ${stB.name}!`, stateAId);
     } else {
       if (existingWarIdx !== -1) {
+        const endingWar = world.wars[existingWarIdx];
+        const wasActiveWar = endingWar && endingWar.status === 'War';
         world.wars.splice(existingWarIdx, 1);
+        if (wasActiveWar) {
+          endingWar.status = 'Ended';
+          endingWar.endTick = world.tick;
+          if (world.yearStats) world.yearStats.warsEnded = (world.yearStats.warsEnded || 0) + 1;
+          if (world.fieldArmies) {
+            Object.keys(world.fieldArmies).forEach((fid) => {
+              if (world.fieldArmies[fid] && world.fieldArmies[fid].warId === endingWar.id) {
+                delete world.fieldArmies[fid];
+              }
+            });
+          }
+          [stateAId, stateBId].forEach((sid) => {
+            const stillAtWar = world.wars.some((w) => w.status === 'War' && (w.attackerId === sid || w.defenderId === sid));
+            if (!stillAtWar) {
+              Object.values(world.cities || {}).forEach((c) => {
+                if (c && c.stateId === sid) c.isFrontline = false;
+              });
+            }
+          });
+          if (!stA.truceUntil) stA.truceUntil = {};
+          if (!stB.truceUntil) stB.truceUntil = {};
+          const lockTick = (world.tick || 0) + (typeof TRUCE_LOCK_TICKS !== 'undefined' ? TRUCE_LOCK_TICKS : 360);
+          stA.truceUntil[stateBId] = Math.max(stA.truceUntil[stateBId] || 0, lockTick);
+          stB.truceUntil[stateAId] = Math.max(stB.truceUntil[stateAId] || 0, lockTick);
+          stA.warExhaustion = Math.max(0, (stA.warExhaustion || 0) - 25);
+          stB.warExhaustion = Math.max(0, (stB.warExhaustion || 0) - 25);
+          stA.frontlineDirty = true;
+          stB.frontlineDirty = true;
+          stA.logisticsDirty = true;
+          stB.logisticsDirty = true;
+        }
       }
       addChronicle(world, 'DIPLOMACY', `🕊️ ความสัมพันธ์ระหว่าง ${stA.shortName} และ ${stB.shortName} เปลี่ยนเป็น [${newStatus}]`, stateAId);
     }
+    return { ok: true, status: newStatus };
   }
 
   function serializeWorldForSave(world) {
@@ -3413,12 +3553,16 @@
   // PATCH 1.1.0 FEATURE: ADD NEW CITY DYNAMICALLY ON MAP ("เตรียมพร้อมสำหรับการเพิ่มเมือง")
   // =========================================================================
   function createCustomCity(world, opts = {}) {
+    if (!world || !world.states) return null;
     const stateId = opts.stateId || 'TH';
     const st = world.states[stateId] || Object.values(world.states)[0];
+    if (!st) return null;
     const cityId = 'CITY_CUSTOM_' + (++world.nextId);
-    const x = opts.x !== undefined ? opts.x : Math.min(950, Math.max(50, st.mapCenter.x + ((world.nextId * 17) % 60) - 30));
-    const y = opts.y !== undefined ? opts.y : Math.min(490, Math.max(50, st.mapCenter.y + ((world.nextId * 23) % 60) - 30));
-    const name = opts.name || `เมืองใหม่ ${st.shortName}-${world.nextId % 100}`;
+    const defaultX = Math.min(950, Math.max(50, (st.mapCenter?.x || 500) + ((world.nextId * 17) % 60) - 30));
+    const defaultY = Math.min(490, Math.max(50, (st.mapCenter?.y || 250) + ((world.nextId * 23) % 60) - 30));
+    const x = Math.round(sanitizeEditNumber(opts.x, defaultX, 10, 990));
+    const y = Math.round(sanitizeEditNumber(opts.y, defaultY, 10, 510));
+    const name = String(opts.name || `เมืองใหม่ ${st.shortName}-${world.nextId % 100}`).trim().slice(0, 60) || `เมืองใหม่ ${st.shortName}-${world.nextId % 100}`;
 
     const eq = createEmptyEquipmentBag();
     eq.logistics.HEMTT_Truck = 25;
@@ -3440,14 +3584,14 @@
       stateId: st.id,
       regionName: opts.regionName || 'เขตพัฒนาเมืองใหม่',
       isCapital: false,
-      urbanLevel: opts.urbanLevel || 3,
+      urbanLevel: sanitizeEditNumber(opts.urbanLevel, 3, 1, 5, true),
       specialty: opts.specialty || 'เมืองยุทธศาสตร์สร้างใหม่',
       x,
       y,
       terrain: opts.terrain || 'plains',
-      popM: opts.popM || 1.5,
-      infrastructure: opts.infrastructure || 80,
-      economy: opts.economy || 80,
+      popM: sanitizeEditNumber(opts.popM, 1.5, 0.01, 150),
+      infrastructure: sanitizeEditNumber(opts.infrastructure, 80, 10, 100),
+      economy: sanitizeEditNumber(opts.economy, 80, 10, 100),
       safety: 85,
       governorId: gov.id,
       isFrontline: false,
@@ -6091,13 +6235,14 @@
   // Hook into setDiplomaticStatus and stepDay so Wars automatically generate Campaigns & Battles
   const _origSetDiplomaticStatusV140 = setDiplomaticStatus;
   setDiplomaticStatus = function (world, stateAId, stateBId, newStatus) {
-    _origSetDiplomaticStatusV140(world, stateAId, stateBId, newStatus);
-    if (newStatus === 'War') {
-      const war = world.wars.find(
+    const res = _origSetDiplomaticStatusV140(world, stateAId, stateBId, newStatus);
+    if (newStatus === 'War' && !(res && res.blocked)) {
+      const war = (world.wars || []).find(
         (w) => (w.attackerId === stateAId && w.defenderId === stateBId) || (w.attackerId === stateBId && w.defenderId === stateAId)
       );
       if (war) ensureWarCampaignsAndBattles(world, war);
     }
+    return res;
   };
 
   const _origStepDayV140 = stepDay;
@@ -7718,7 +7863,7 @@
           if (existing) {
             [state.id, partner.id].forEach((m) => !existing.members.includes(m) && existing.members.push(m));
           } else {
-            world.alliances.push({ id: 'ALLIANCE_AI_' + (++world.nextId), name: `พันธมิตรต้านภัย${shortNameTh(threat)} (${state.shortName}-${partner.shortName})`, type: 'Collective Defence', members: [state.id, partner.id], foundedYear: world.year, cohesion: 78 });
+            world.alliances.push({ id: 'ALLIANCE_AI_' + (++world.nextId), name: `พันธมิตรต้านภัย${shortNameTh(threat)} (${state.shortName}-${partner.shortName})`, type: 'Collective Defense', category: 'MILITARY_DEFENSE', members: [state.id, partner.id], foundedYear: world.year, cohesion: 78 });
           }
           logEvent(world, 'DIPLOMACY', `🤝 ${shortNameTh(state)} และ ${shortNameTh(partner)} ผนึกกำลังเป็นพันธมิตรทางทหารเพื่อคานอำนาจ ${shortNameTh(threat)}`, state.id);
           acted.push('alliance');
@@ -7875,11 +8020,11 @@
     if (status === 'War' && A && B) {
       if (!world.allowTruceBreak && ((A.truceUntil && A.truceUntil[b] > world.tick) || (B.truceUntil && B.truceUntil[a] > world.tick))) {
         logEvent(world, 'DIPLOMACY', `📜 สนธิสัญญาสงบศึกระหว่าง ${shortNameTh(A)} และ ${shortNameTh(B)} ยังมีผล — ห้ามประกาศสงครามซ้ำจนกว่าจะพ้นช่วงล็อก`, a);
-        return { blocked: true };
+        return { ok: false, blocked: true, reason: 'truce_locked' };
       }
     }
-    _origSetDipV160(world, a, b, status);
-    if (status === 'War') {
+    const res = _origSetDipV160(world, a, b, status);
+    if (status === 'War' && !(res && res.blocked)) {
       const war = (world.wars || []).find((w) => (w.attackerId === a && w.defenderId === b) || (w.attackerId === b && w.defenderId === a));
       if (war) {
         if (war.startTick === undefined) war.startTick = world.tick;
@@ -7887,7 +8032,7 @@
         ensureFieldArmiesForWars(world);
       }
     }
-    return { blocked: false };
+    return { ok: !(res && res.blocked), blocked: !!(res && res.blocked), status, ...(res || {}) };
   };
 
   const _origStepDayV160 = stepDay;
@@ -11052,6 +11197,9 @@
   // Succession & Replacement Handler for all 7 removal causes (Section 5: death, retire, dismissed, arrested, exiled, resigned, overthrown)
   function handleNPCSuccession(world, npc, causeType = 'resigned', reasonText = '') {
     if (!npc) return { ok: false };
+    if (causeType !== 'death' && (npc.retired || npc.statusState === 'arrested' || npc.statusState === 'exiled')) {
+      return { ok: false, reason: 'บุคคลนี้พ้นจากตำแหน่งหรือถูกควบคุมตัวไปแล้ว' };
+    }
     const st = world.states[npc.stateId];
     const oldPosId = npc.positionId;
     const oldTitle = npc.positionTitle;
@@ -11079,7 +11227,8 @@
     let successor = null;
     if (st && !st.isExiled && oldPosId && oldPosId !== 'RETIRED') {
       successor = selectBestCandidateForRole(world, st.id, oldPosId, oldNodeId);
-      if (successor) {
+      if (successor && successor.id !== npc.id) {
+        unassignNPCFromPosts(world, successor, { keepPoliticalHouseRoles: true });
         promoteNPC(world, successor, oldPosId, oldNodeId);
         if (st.positions && st.positions[oldPosId] !== undefined) {
           st.positions[oldPosId] = successor.id;
@@ -11879,6 +12028,7 @@
   }
 
   function getOrInitSpyNetwork(world, sponsorId, targetId) {
+    if (!world || !sponsorId || !targetId || sponsorId === targetId) return null;
     if (!world.spyNetworks) world.spyNetworks = {};
     const key = `${sponsorId}_${targetId}`;
     if (!world.spyNetworks[key]) {
@@ -11911,7 +12061,7 @@
     const relToEnemy = relOf(world, allyStateId, enemyStateId);
     const sharedAlliance = (world.alliances || []).find((a) => a.members.includes(allyStateId) && a.members.includes(belligerentStateId));
 
-    const treatyObligation = relToBell.status === 'Alliance' ? 85 : sharedAlliance ? (sharedAlliance.type.includes('Defense') ? 82 : 55) : 25;
+    const treatyObligation = relToBell.status === 'Alliance' ? 85 : sharedAlliance ? ((/defen[cs]e/i.test(String(sharedAlliance.type || '')) || sharedAlliance.category === 'MILITARY_DEFENSE') ? 82 : 55) : 25;
     const nationalInterest = clamp(Math.round((100 - (relToEnemy.score || 50)) * 0.6 + (relToBell.tradeDependency || 30) * 0.4), 10, 95);
     const allyPot = calculateStateCombatPotential(world, allyStateId);
     const enemyPot = calculateStateCombatPotential(world, enemyStateId);
@@ -12469,20 +12619,42 @@
       const npc = world.npcs[entityId];
       if (!npc) return { ok: false, reason: 'NPC not found' };
       npc.playerEdited = true;
-      Object.assign(npc, changes);
-      if (changes.politicalPower !== undefined) npc._manualPoliticalPower = Number(changes.politicalPower);
-      if (changes.militaryInfluence !== undefined) npc._manualMilitaryInfluence = Number(changes.militaryInfluence);
-      if (changes.economicInfluence !== undefined) npc._manualEconomicInfluence = Number(changes.economicInfluence);
-      if (changes.realInfluence !== undefined) npc._manualRealInfluence = Number(changes.realInfluence);
+      const boundsNpc = {
+        age: [16, 110, true], intelligence: [0, 100, true], ambition: [0, 100, true],
+        meritScore: [0, 100, true], realInfluence: [0, 100, true], politicalPower: [0, 100, true],
+        militaryInfluence: [0, 100, true], economicInfluence: [0, 100, true], loyalty: [0, 100, true],
+        reputation: [0, 100, true], satisfaction: [0, 100, true], militaryAbility: [0, 100, true]
+      };
+      const cleanChanges = {};
+      Object.entries(changes || {}).forEach(([k, v]) => {
+        if (boundsNpc[k]) {
+          const [mn, mx, isInt] = boundsNpc[k];
+          cleanChanges[k] = sanitizeEditNumber(v, npc[k] ?? 50, mn, mx, isInt);
+        } else if (typeof v === 'number') {
+          if (Number.isFinite(v)) cleanChanges[k] = v;
+        } else if (typeof v === 'string') {
+          cleanChanges[k] = v.trim().slice(0, 80);
+        } else if (v !== undefined) {
+          cleanChanges[k] = v;
+        }
+      });
+      Object.assign(npc, cleanChanges);
+      if (npc.personality && cleanChanges.ambition !== undefined) npc.personality.ambition = cleanChanges.ambition;
+      if (npc.personality && npc.personality.ambition !== undefined && cleanChanges.ambition === undefined) npc.ambition = npc.personality.ambition;
+      if (cleanChanges.politicalPower !== undefined) npc._manualPoliticalPower = cleanChanges.politicalPower;
+      if (cleanChanges.militaryInfluence !== undefined) npc._manualMilitaryInfluence = cleanChanges.militaryInfluence;
+      if (cleanChanges.economicInfluence !== undefined) npc._manualEconomicInfluence = cleanChanges.economicInfluence;
+      if (cleanChanges.realInfluence !== undefined) npc._manualRealInfluence = cleanChanges.realInfluence;
       npc._powerDirty = true;
       ensureNPCPowerModelV200(world, npc);
 
       // Cascade: Commander -> Unit -> Army -> Front -> War -> State -> Political Faction -> Diplomacy -> Chronicle (Section 69!)
       const st = world.states[npc.stateId];
-      Object.values(world.militaryUnits || {}).filter((u) => u.commanderId === npc.id || u.stateId === npc.stateId).forEach((u) => {
+      const isTopMilCmd = npc.positionId === 'SUPREME_COMMANDER' || npc.positionId === 'DEFENSE_MINISTER' || npc.positionId === 'ARMY_CHIEF';
+      Object.values(world.militaryUnits || {}).filter((u) => u.commanderId === npc.id || (isTopMilCmd && u.stateId === npc.stateId)).forEach((u) => {
         recalculateUnitCombatPowerV200(world, u);
       });
-      Object.values(world.armies || {}).filter((a) => a.commanderId === npc.id || a.stateId === npc.stateId).forEach((a) => {
+      Object.values(world.armies || {}).filter((a) => a.commanderId === npc.id || (isTopMilCmd && a.stateId === npc.stateId)).forEach((a) => {
         a.readiness = clamp(Math.round((a.readiness || 85) * 0.7 + (npc.militaryAbility || 75) * 0.3), 20, 100);
       });
       (world.wars || []).filter((w) => w.attackerId === npc.stateId || w.defenderId === npc.stateId).forEach((w) => {
@@ -12503,7 +12675,28 @@
       const st = world.states[entityId];
       if (!st) return { ok: false, reason: 'State not found' };
       st.playerEdited = true;
-      Object.assign(st, changes);
+      const boundsSt = {
+        gdpB: [1, 1e6, false], treasuryB: [-50000, 5e5, false],
+        stability: [0, 100, false], approval: [0, 100, false],
+        coalitionStability: [0, 100, false], militaryLoyalty: [0, 100, false], legitimacy: [0, 100, false]
+      };
+      const cleanSt = {};
+      Object.entries(changes || {}).forEach(([k, v]) => {
+        if (boundsSt[k]) {
+          const [mn, mx, isInt] = boundsSt[k];
+          cleanSt[k] = sanitizeEditNumber(v, st[k] ?? 50, mn, mx, isInt);
+        } else if (typeof v === 'number') {
+          if (Number.isFinite(v)) cleanSt[k] = v;
+        } else if (typeof v === 'string') {
+          cleanSt[k] = v.trim().slice(0, 80);
+        } else if (v !== undefined) {
+          cleanSt[k] = v;
+        }
+      });
+      Object.assign(st, cleanSt);
+      if (cleanSt.gdpB !== undefined && st.sovereignDebt && Number.isFinite(st.sovereignDebt.totalDebtB)) {
+        st.sovereignDebt.debtToGdpPct = +((st.sovereignDebt.totalDebtB / Math.max(1, st.gdpB)) * 100).toFixed(1);
+      }
       ensurePoliticalSimulationV200(world, st);
       analyzeStatePowerNetwork(world, st.id);
       logMsg = `⚡🏛️ [Edit Hub Politics] ปรับปรุงโครงสร้างการเมืองและเสถียรภาพของ ${st.name} (Stability ${st.stability}%, Approval ${st.approval}%, Military Loyalty ${st.militaryLoyalty}%)`;
@@ -12513,9 +12706,9 @@
       const rel = relOf(world, stateAId, stateBId);
       const rev = relOf(world, stateBId, stateAId);
       if (rel && rev) {
-        if (score !== undefined) { rel.score = Number(score); rev.score = Number(score); }
-        if (tradeDependency !== undefined) { rel.tradeDependency = Number(tradeDependency); rev.tradeDependency = Number(tradeDependency); }
-        if (militaryDependency !== undefined) { rel.militaryDependency = Number(militaryDependency); rev.militaryDependency = Number(militaryDependency); }
+        if (score !== undefined) { const s = sanitizeEditNumber(score, rel.score ?? 50, 0, 100); rel.score = s; rev.score = s; }
+        if (tradeDependency !== undefined) { const td = sanitizeEditNumber(tradeDependency, rel.tradeDependency ?? 20, 0, 100); rel.tradeDependency = td; rev.tradeDependency = td; }
+        if (militaryDependency !== undefined) { const md = sanitizeEditNumber(militaryDependency, rel.militaryDependency ?? 10, 0, 100); rel.militaryDependency = md; rev.militaryDependency = md; }
         syncDiplomaticTierV200(rel);
         syncDiplomaticTierV200(rev);
       }
@@ -14544,7 +14737,7 @@
       if (!al.category) {
         if (/Resistance|ต่อต้าน/i.test(al.type || al.name)) al.category = 'RESISTANCE_COALITION';
         else if (/EU|European Union|สหภาพยุโรป/i.test(al.name)) al.category = 'SUPRANATIONAL_UNION';
-        else if (/Defense|Military|NATO|GCC/i.test(al.type || al.name)) al.category = 'MILITARY_DEFENSE';
+        else if (/Defen[cs]e|Military|NATO|GCC/i.test(al.type || al.name)) al.category = 'MILITARY_DEFENSE';
         else if (/Tech|Strategic|QUAD|SCO/i.test(al.type || al.name)) al.category = 'STRATEGIC_TECH';
         else al.category = 'ECONOMIC_TRADE';
       }
@@ -17492,7 +17685,7 @@
         world.alliances.push({
           id: 'ALLIANCE_AI_' + (++world.nextId),
           name: `กติกาสัญญาความมั่นคงร่วม ${shortNameTh(stA)}–${shortNameTh(stB)} (${stA.shortName}-${stB.shortName} Security Pact)`,
-          type: 'Collective Defence',
+          type: 'Collective Defense',
           category: 'MILITARY_DEFENSE',
           members: [stA.id, stB.id],
           foundedYear: world.year,
@@ -20823,8 +21016,15 @@
   // allows breaking the treaty (recording _pendingBreachBy = a) and ensures an active war object exists in world.wars!
   const _origSetDiplomaticStatusV230 = setDiplomaticStatus;
   setDiplomaticStatus = function (world, a, b, status) {
-    if (status === 'War' && world && (world.wars || []).filter((w) => w.status === 'War').length >= 6) return;
+    if (status === 'War' && world) {
+      const alreadyAtWar = (world.wars || []).some((w) => w.status === 'War' && ((w.attackerId === a && w.defenderId === b) || (w.attackerId === b && w.defenderId === a)));
+      if (!alreadyAtWar && (world.wars || []).filter((w) => w.status === 'War').length >= 6) {
+        return { blocked: true, reason: 'war_cap_reached' };
+      }
+    }
     let activeV230Treaty = null;
+    const prevAllowTruceBreak = world ? world.allowTruceBreak : undefined;
+    let touchedAllowTruceBreak = false;
     if (status === 'War' && world && world.summitV230 && Array.isArray(world.summitV230.treaties)) {
       activeV230Treaty = world.summitV230.treaties.find((tr) =>
         (tr.status === 'ACTIVE' || tr.status === 'EXTENDED') &&
@@ -20833,18 +21033,19 @@
       if (activeV230Treaty) {
         activeV230Treaty._pendingBreachBy = a;
         world.allowTruceBreak = true;
+        touchedAllowTruceBreak = true;
       }
     }
     try {
       const res = _origSetDiplomaticStatusV230(world, a, b, status);
-      if (status === 'War' && activeV230Treaty && world.states[a] && world.states[b]) {
+      if (status === 'War' && !(res && res.blocked) && activeV230Treaty && world.states[a] && world.states[b]) {
         const existingWar = (world.wars || []).find((w) =>
           w.status === 'War' && ((w.attackerId === a && w.defenderId === b) || (w.attackerId === b && w.defenderId === a))
         );
         if (!existingWar) {
           if (!world.wars) world.wars = [];
-          world.wars.push({
-            id: `WAR_${a}_${b}_${world.tick || 1}`,
+          const newWar = {
+            id: `WAR_${a}_${b}_${world.year}_${++world.nextId}`,
             name: `สงคราม ${shortNameTh(world.states[a])}–${shortNameTh(world.states[b])}`,
             attackerId: a,
             defenderId: b,
@@ -20852,13 +21053,17 @@
             startTick: world.tick || 0,
             fronts: [],
             battleIds: []
-          });
+          };
+          world.wars.push(newWar);
+          if (typeof ensureWarCampaignsAndBattles === 'function') ensureWarCampaignsAndBattles(world, newWar);
+          if (typeof ensureFieldArmiesForWars === 'function') ensureFieldArmiesForWars(world);
+          if (typeof ensureCoalitionTheaterCommandsV210 === 'function') ensureCoalitionTheaterCommandsV210(world);
         }
       }
       return res;
     } finally {
-      if (activeV230Treaty) {
-        world.allowTruceBreak = false;
+      if (touchedAllowTruceBreak && world) {
+        world.allowTruceBreak = prevAllowTruceBreak;
       }
     }
   };
@@ -29460,8 +29665,12 @@
       }
     }
     world._inHandleSuccessionV250 = true;
-    const res = _origHandleNPCSuccessionV250(world, npc, causeType, reasonText);
-    world._inHandleSuccessionV250 = false;
+    let res;
+    try {
+      res = _origHandleNPCSuccessionV250(world, npc, causeType, reasonText);
+    } finally {
+      world._inHandleSuccessionV250 = false;
+    }
 
     if ((causeType === 'arrested' || causeType === 'exiled') && npc.kinV250) {
       triggerBloodFeudV250(world, npc, npc.stateId, res && res.successor ? res.successor.id : null, `การถูก${causeType === 'arrested' ? 'จับกุม' : 'เนรเทศ'}ของ ${npc.name}`);
@@ -41819,6 +42028,8 @@
     runLogisticsCognitionForState,
     injectMegaStockpileIntoNode,
     setDiplomaticStatus,
+    sanitizeEditNumber,
+    assignNPCPositionSafe,
     serializeWorldForSave,
     runBenchmarkSuite
   };

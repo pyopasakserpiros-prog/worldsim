@@ -3772,19 +3772,19 @@
     });
 
     document.getElementById('btnSaveCityEdit')?.addEventListener('click', () => {
-      city.popM = Math.max(0.1, Number(document.getElementById('inpCityPop').value) || city.popM);
-      city.infrastructure = Math.min(100, Math.max(10, Number(document.getElementById('inpCityInfra').value) || 50));
-      city.economy = Math.min(100, Math.max(10, Number(document.getElementById('inpCityEcon').value) || 50));
-      city.troops = Math.max(0, Number(document.getElementById('inpCityTroops').value) || 0);
-      city.supplies.fuel = Math.max(0, Number(document.getElementById('inpCityFuel').value) || 0);
-      city.supplies.ammo = Math.max(0, Number(document.getElementById('inpCityAmmo').value) || 0);
-      city.supplies.rations = Math.max(0, Number(document.getElementById('inpCityRations').value) || 0);
-      city.supplies.spareParts = Math.max(0, Number(document.getElementById('inpCityParts').value) || 0);
+      city.popM = Engine.sanitizeEditNumber(document.getElementById('inpCityPop').value, city.popM, 0.01, 150);
+      city.infrastructure = Engine.sanitizeEditNumber(document.getElementById('inpCityInfra').value, city.infrastructure, 0, 100);
+      city.economy = Engine.sanitizeEditNumber(document.getElementById('inpCityEcon').value, city.economy, 0, 100);
+      city.troops = Engine.sanitizeEditNumber(document.getElementById('inpCityTroops').value, city.troops, 0, 5e7, true);
+      city.supplies.fuel = Engine.sanitizeEditNumber(document.getElementById('inpCityFuel').value, city.supplies.fuel, 0, 1e7, true);
+      city.supplies.ammo = Engine.sanitizeEditNumber(document.getElementById('inpCityAmmo').value, city.supplies.ammo, 0, 1e7, true);
+      city.supplies.rations = Engine.sanitizeEditNumber(document.getElementById('inpCityRations').value, city.supplies.rations, 0, 1e7, true);
+      city.supplies.spareParts = Engine.sanitizeEditNumber(document.getElementById('inpCityParts').value, city.supplies.spareParts, 0, 1e7, true);
 
-      city.equipment.tanks[st.primaryTank] = Math.max(0, Number(document.getElementById('inpCityTankPrimary').value) || 0);
-      city.equipment.apcs[st.primaryAPC] = Math.max(0, Number(document.getElementById('inpCityApcPrimary').value) || 0);
-      city.equipment.artillery[st.primaryArtillery] = Math.max(0, Number(document.getElementById('inpCityArtPrimary').value) || 0);
-      city.equipment.aircraft[st.primaryFighter] = Math.max(0, Number(document.getElementById('inpCityFighterPrimary').value) || 0);
+      city.equipment.tanks[st.primaryTank] = Engine.sanitizeEditNumber(document.getElementById('inpCityTankPrimary').value, city.equipment.tanks[st.primaryTank] || 0, 0, 1e5, true);
+      city.equipment.apcs[st.primaryAPC] = Engine.sanitizeEditNumber(document.getElementById('inpCityApcPrimary').value, city.equipment.apcs[st.primaryAPC] || 0, 0, 1e5, true);
+      city.equipment.artillery[st.primaryArtillery] = Engine.sanitizeEditNumber(document.getElementById('inpCityArtPrimary').value, city.equipment.artillery[st.primaryArtillery] || 0, 0, 1e5, true);
+      city.equipment.aircraft[st.primaryFighter] = Engine.sanitizeEditNumber(document.getElementById('inpCityFighterPrimary').value, city.equipment.aircraft[st.primaryFighter] || 0, 0, 1e5, true);
 
       st.logisticsDirty = true;
       renderEditCenter();
@@ -3903,13 +3903,13 @@
     });
 
     document.getElementById('btnSaveCampEdit')?.addEventListener('click', () => {
-      camp.troops = Math.max(0, Number(document.getElementById('inpCampTroops').value) || 0);
-      camp.readiness = Math.min(100, Math.max(0, Number(document.getElementById('inpCampReadiness').value) || 80));
-      camp.fortification = Math.min(100, Math.max(0, Number(document.getElementById('inpCampFort').value) || 70));
-      camp.supplies.fuel = Math.max(0, Number(document.getElementById('inpCampFuel').value) || 0);
-      camp.supplies.ammo = Math.max(0, Number(document.getElementById('inpCampAmmo').value) || 0);
-      camp.supplies.rations = Math.max(0, Number(document.getElementById('inpCampRations').value) || 0);
-      camp.supplies.spareParts = Math.max(0, Number(document.getElementById('inpCampParts').value) || 0);
+      camp.troops = Engine.sanitizeEditNumber(document.getElementById('inpCampTroops').value, camp.troops, 0, 5e7, true);
+      camp.readiness = Engine.sanitizeEditNumber(document.getElementById('inpCampReadiness').value, camp.readiness, 0, 100);
+      camp.fortification = Engine.sanitizeEditNumber(document.getElementById('inpCampFort').value, camp.fortification, 0, 100);
+      camp.supplies.fuel = Engine.sanitizeEditNumber(document.getElementById('inpCampFuel').value, camp.supplies.fuel, 0, 1e7, true);
+      camp.supplies.ammo = Engine.sanitizeEditNumber(document.getElementById('inpCampAmmo').value, camp.supplies.ammo, 0, 1e7, true);
+      camp.supplies.rations = Engine.sanitizeEditNumber(document.getElementById('inpCampRations').value, camp.supplies.rations, 0, 1e7, true);
+      camp.supplies.spareParts = Engine.sanitizeEditNumber(document.getElementById('inpCampParts').value, camp.supplies.spareParts, 0, 1e7, true);
       st.logisticsDirty = true;
       renderEditCenter();
       showToast(`✅ บันทึกข้อมูลค่าย ${camp.name} แล้ว`);
@@ -4072,18 +4072,18 @@
 
     document.getElementById('btnSaveCarrierEdit')?.addEventListener('click', () => {
       if (!csg) return;
-      csg.deckCapacity = Math.max(10, Number(document.getElementById('inpCsgDeckCap').value) || 75);
-      csg.hullIntegrity = Math.min(100, Math.max(5, Number(document.getElementById('inpCsgHull').value) || 100));
-      csg.supplies.aviationFuel = Math.max(0, Number(document.getElementById('inpCsgAvFuel').value) || 0);
-      csg.supplies.airOrdnance = Math.max(0, Number(document.getElementById('inpCsgOrdnance').value) || 0);
+      csg.deckCapacity = Engine.sanitizeEditNumber(document.getElementById('inpCsgDeckCap').value, csg.deckCapacity, 1, 200, true);
+      csg.hullIntegrity = Engine.sanitizeEditNumber(document.getElementById('inpCsgHull').value, csg.hullIntegrity, 0, 100);
+      csg.supplies.aviationFuel = Engine.sanitizeEditNumber(document.getElementById('inpCsgAvFuel').value, csg.supplies.aviationFuel, 0, 1e7, true);
+      csg.supplies.airOrdnance = Engine.sanitizeEditNumber(document.getElementById('inpCsgOrdnance').value, csg.supplies.airOrdnance, 0, 1e7, true);
 
       container.querySelectorAll('input[data-csg-ac]').forEach((inp) => {
         const m = inp.getAttribute('data-csg-ac');
-        csg.embarkedAircraft[m] = Math.max(0, Number(inp.value) || 0);
+        csg.embarkedAircraft[m] = Engine.sanitizeEditNumber(inp.value, csg.embarkedAircraft[m] || 0, 0, 1e5, true);
       });
       container.querySelectorAll('input[data-csg-escort]').forEach((inp) => {
         const m = inp.getAttribute('data-csg-escort');
-        csg.escorts[m] = Math.max(0, Number(inp.value) || 0);
+        csg.escorts[m] = Engine.sanitizeEditNumber(inp.value, csg.escorts[m] || 0, 0, 1e5, true);
       });
 
       renderEditCenter();
@@ -4167,7 +4167,7 @@
         const cat = inp.getAttribute('data-eq-cat');
         const mod = inp.getAttribute('data-eq-model');
         if (!targetNode.equipment[cat]) targetNode.equipment[cat] = {};
-        targetNode.equipment[cat][mod] = Math.max(0, Number(inp.value) || 0);
+        targetNode.equipment[cat][mod] = Engine.sanitizeEditNumber(inp.value, targetNode.equipment[cat][mod] || 0, 0, 1e5, true);
       });
       world.states[targetNode.stateId].logisticsDirty = true;
       renderEditEquipmentByModel(container, q);
@@ -4320,8 +4320,8 @@
 
           <div class="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-slate-800">
             <div class="flex flex-wrap gap-1.5">
-              <button id="btnEditNpcDismiss" type="button" class="px-2.5 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold">🔄 ปลด/หาคนแทน (Dismiss & Succession)</button>
-              <button id="btnEditNpcArrest" type="button" class="px-2.5 py-1.5 rounded bg-rose-700 hover:bg-rose-600 text-white text-xs font-bold">⛓️ จับกุม (Arrest)</button>
+              <button id="btnEditNpcDismiss" type="button" ${npc.retired || npc.statusState === 'arrested' || npc.statusState === 'exiled' ? 'disabled' : ''} class="px-2.5 py-1.5 rounded bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white text-xs font-bold">🔄 ปลด/หาคนแทน (Dismiss & Succession)</button>
+              <button id="btnEditNpcArrest" type="button" ${npc.retired || npc.statusState === 'arrested' || npc.statusState === 'exiled' ? 'disabled' : ''} class="px-2.5 py-1.5 rounded bg-rose-700 hover:bg-rose-600 disabled:opacity-40 text-white text-xs font-bold">⛓️ จับกุม (Arrest)</button>
             </div>
             <button id="btnSaveNpcEdit" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow">
               💾 บันทึกข้อมูลตัวละคร ${npc.name} (Cascade Sync)
@@ -4353,28 +4353,31 @@
     });
 
     document.getElementById('btnSaveNpcEdit')?.addEventListener('click', () => {
-      npc.age = Math.max(16, Number(document.getElementById('inpNpcAge').value) || npc.age);
-      npc.intelligence = Math.min(99, Math.max(30, Number(document.getElementById('inpNpcIntel').value) || npc.intelligence));
-      npc.personality.ambition = Math.min(99, Math.max(10, Number(document.getElementById('inpNpcAmbition').value) || 50));
-      npc.meritScore = Math.min(100, Math.max(0, Number(document.getElementById('inpNpcMerit').value) || 50));
-      npc.knowledge.military = Math.min(100, Math.max(0, Number(document.getElementById('inpKnowMil').value) || 0));
-      npc.knowledge.logistics = Math.min(100, Math.max(0, Number(document.getElementById('inpKnowLog').value) || 0));
-      npc.knowledge.administration = Math.min(100, Math.max(0, Number(document.getElementById('inpKnowAdm').value) || 0));
-      npc.knowledge.politics = Math.min(100, Math.max(0, Number(document.getElementById('inpKnowPol').value) || 0));
-      npc.knowledge.economics = Math.min(100, Math.max(0, Number(document.getElementById('inpKnowEco').value) || 0));
+      npc.age = Engine.sanitizeEditNumber(document.getElementById('inpNpcAge').value, npc.age, 16, 110, true);
+      npc.intelligence = Engine.sanitizeEditNumber(document.getElementById('inpNpcIntel').value, npc.intelligence, 0, 100, true);
+      npc.personality.ambition = Engine.sanitizeEditNumber(document.getElementById('inpNpcAmbition').value, npc.personality.ambition, 0, 100, true);
+      npc.ambition = npc.personality.ambition;
+      npc.meritScore = Engine.sanitizeEditNumber(document.getElementById('inpNpcMerit').value, npc.meritScore, 0, 100, true);
+      npc.knowledge.military = Engine.sanitizeEditNumber(document.getElementById('inpKnowMil').value, npc.knowledge.military, 0, 100, true);
+      npc.knowledge.logistics = Engine.sanitizeEditNumber(document.getElementById('inpKnowLog').value, npc.knowledge.logistics, 0, 100, true);
+      npc.knowledge.administration = Engine.sanitizeEditNumber(document.getElementById('inpKnowAdm').value, npc.knowledge.administration, 0, 100, true);
+      npc.knowledge.politics = Engine.sanitizeEditNumber(document.getElementById('inpKnowPol').value, npc.knowledge.politics, 0, 100, true);
+      npc.knowledge.economics = Engine.sanitizeEditNumber(document.getElementById('inpKnowEco').value, npc.knowledge.economics, 0, 100, true);
       const newPos = document.getElementById('selEditNpcPos')?.value || npc.positionId;
       if (newPos !== npc.positionId) {
-        Engine.promoteNPC(world, npc, newPos, npc.assignedNodeId);
+        Engine.assignNPCPositionSafe(world, npc, newPos, npc.assignedNodeId);
       }
+      const facVal = (document.getElementById('inpEditNpcFaction')?.value || npc.faction || '').trim().slice(0, 80) || npc.faction;
+      const ideoVal = (document.getElementById('inpEditNpcIdeology')?.value || npc.politicalIdeology || '').trim().slice(0, 80) || npc.politicalIdeology;
       Engine.applyPlayerEditCascade(world, 'npc', npc.id, {
-        faction: document.getElementById('inpEditNpcFaction')?.value || npc.faction,
-        politicalIdeology: document.getElementById('inpEditNpcIdeology')?.value || npc.politicalIdeology,
-        ideology: document.getElementById('inpEditNpcIdeology')?.value || npc.ideology,
-        realInfluence: Math.min(99, Math.max(5, Number(document.getElementById('inpEditNpcRealPower')?.value) || 65)),
-        politicalPower: Math.min(99, Math.max(5, Number(document.getElementById('inpEditNpcPolPow')?.value) || 60)),
-        militaryInfluence: Math.min(99, Math.max(5, Number(document.getElementById('inpEditNpcMilInf')?.value) || 60)),
-        loyalty: Math.min(100, Math.max(5, Number(document.getElementById('inpEditNpcLoyalty')?.value) || 75)),
-        reputation: Math.min(100, Math.max(5, Number(document.getElementById('inpEditNpcRep')?.value) || 70))
+        faction: facVal,
+        politicalIdeology: ideoVal,
+        ideology: ideoVal,
+        realInfluence: Engine.sanitizeEditNumber(document.getElementById('inpEditNpcRealPower')?.value, npc.realInfluence ?? 65, 0, 100, true),
+        politicalPower: Engine.sanitizeEditNumber(document.getElementById('inpEditNpcPolPow')?.value, npc.politicalPower ?? 60, 0, 100, true),
+        militaryInfluence: Engine.sanitizeEditNumber(document.getElementById('inpEditNpcMilInf')?.value, npc.militaryInfluence ?? 60, 0, 100, true),
+        loyalty: Engine.sanitizeEditNumber(document.getElementById('inpEditNpcLoyalty')?.value, npc.loyalty ?? 75, 0, 100, true),
+        reputation: Engine.sanitizeEditNumber(document.getElementById('inpEditNpcRep')?.value, npc.reputation ?? 70, 0, 100, true)
       });
       renderEditCenter();
       showToast(`✅ บันทึกข้อมูล ${npc.name} และอัปเดตผลกระทบเชื่อมโยง (Cascade) เรียบร้อยแล้ว`);
@@ -4382,11 +4385,19 @@
     document.getElementById('btnEditNpcDismiss')?.addEventListener('click', () => {
       const res = Engine.handleNPCSuccession(world, npc, 'dismissed', 'ถูกปลดผ่าน Edit Hub');
       renderEditCenter();
+      if (!res || !res.ok) {
+        showToast(`⚠️ ${res?.reason || 'ไม่สามารถปลดบุคคลนี้ได้'}`);
+        return;
+      }
       showToast(`🔄 ปลด ${npc.name} และแต่งตั้ง ${res.successor ? res.successor.name : 'ผู้สืบทอด'} แทนที่เรียบร้อย!`);
     });
     document.getElementById('btnEditNpcArrest')?.addEventListener('click', () => {
       const res = Engine.handleNPCSuccession(world, npc, 'arrested', 'ถูกควบคุมตัวผ่าน Edit Hub');
       renderEditCenter();
+      if (!res || !res.ok) {
+        showToast(`⚠️ ${res?.reason || 'ไม่สามารถจับกุมบุคคลนี้ได้'}`);
+        return;
+      }
       showToast(`⛓️ จับกุม ${npc.name} และแต่งตั้ง ${res.successor ? res.successor.name : 'ผู้สืบทอด'} แทนที่เรียบร้อย!`);
     });
   }
@@ -4496,23 +4507,23 @@
     });
 
     document.getElementById('btnSaveStateEdit')?.addEventListener('click', () => {
-      st.gdpB = Math.max(100, Number(document.getElementById('inpStGdp').value) || st.gdpB);
-      st.treasuryB = Math.max(0, Number(document.getElementById('inpStTreasury').value) || 0);
-      st.stability = Math.min(100, Math.max(0, Number(document.getElementById('inpStStab').value) || 75));
-      st.approval = Math.min(100, Math.max(0, Number(document.getElementById('inpStApp').value) || 75));
+      st.gdpB = Engine.sanitizeEditNumber(document.getElementById('inpStGdp').value, st.gdpB, 1, 1e6);
+      st.treasuryB = Engine.sanitizeEditNumber(document.getElementById('inpStTreasury').value, st.treasuryB, 0, 5e5);
+      st.stability = Engine.sanitizeEditNumber(document.getElementById('inpStStab').value, st.stability, 0, 100);
+      st.approval = Engine.sanitizeEditNumber(document.getElementById('inpStApp').value, st.approval, 0, 100);
       st.policy = document.getElementById('selStPolicy').value;
       container.querySelectorAll('[data-edit-fac-idx]').forEach((inp) => {
         const idx = Number(inp.getAttribute('data-edit-fac-idx'));
         if (st.factions && st.factions[idx]) {
-          st.factions[idx].power = Math.min(95, Math.max(5, Number(inp.value) || 25));
+          st.factions[idx].power = Engine.sanitizeEditNumber(inp.value, st.factions[idx].power ?? 25, 0, 100);
           st.factions[idx].influence = st.factions[idx].power;
         }
       });
       Engine.applyPlayerEditCascade(world, 'politics', st.id, {
-        coalitionStability: Math.min(100, Math.max(5, Number(document.getElementById('inpStCoalition')?.value) || 75)),
-        militaryLoyalty: Math.min(100, Math.max(5, Number(document.getElementById('inpStMilLoy')?.value) || 80)),
-        legitimacy: Math.min(100, Math.max(5, Number(document.getElementById('inpStLegit')?.value) || 75)),
-        doctrineType: document.getElementById('inpStDoctrine')?.value || st.doctrineType
+        coalitionStability: Engine.sanitizeEditNumber(document.getElementById('inpStCoalition')?.value, st.coalitionStability ?? 75, 0, 100),
+        militaryLoyalty: Engine.sanitizeEditNumber(document.getElementById('inpStMilLoy')?.value, st.militaryLoyalty ?? 80, 0, 100),
+        legitimacy: Engine.sanitizeEditNumber(document.getElementById('inpStLegit')?.value, st.legitimacy ?? 75, 0, 100),
+        doctrineType: (document.getElementById('inpStDoctrine')?.value || st.doctrineType || '').trim().slice(0, 80) || st.doctrineType
       });
       renderEditCenter();
       showToast(`✅ บันทึกนโยบาย การเมือง 2.0 และ Factions ของ ${st.name} เรียบร้อยแล้ว`);
@@ -4617,7 +4628,11 @@
         showToast('⚠️ กรุณาเลือก 2 รัฐที่แตกต่างกัน');
         return;
       }
-      Engine.setDiplomaticStatus(world, a, b, st);
+      const dipRes = Engine.setDiplomaticStatus(world, a, b, st);
+      if (dipRes && dipRes.blocked) {
+        showToast(`⚠️ ไม่สามารถตั้งค่า [${st}] ระหว่าง ${a} – ${b} ได้ (${dipRes.reason === 'war_cap_reached' ? 'ถึงเพดานสงครามโลกแล้ว' : 'ติดสนธิสัญญาสงบศึก/ข้อจำกัด'})`);
+        return;
+      }
       renderEditCenter();
       renderTopBar();
       showToast(`⚔️ ตั้งค่าความสัมพันธ์ ${a} – ${b} เป็น [${st}] เรียบร้อยแล้ว`);
@@ -4641,18 +4656,33 @@
         if (al.members.includes(stId)) {
           al.members = al.members.filter((m) => m !== stId);
         } else {
+          const atWarWithMember = al.members.some((m) => {
+            const relWar = world.states[stId]?.relations?.[m]?.status === 'War';
+            const activeWar = (world.wars || []).some((w) => w.status === 'War' && ((w.attackerId === stId && w.defenderId === m) || (w.attackerId === m && w.defenderId === stId)));
+            return relWar || activeWar;
+          });
+          if (atWarWithMember) {
+            showToast(`⚠️ ไม่สามารถเพิ่ม ${stId} เข้าพันธมิตรได้ เนื่องจากกำลังทำสงครามกับสมาชิกในกลุ่มอยู่`);
+            return;
+          }
           al.members.push(stId);
         }
+        al.playerEdited = true;
         renderEditCenter();
       });
     });
 
     document.getElementById('btnNewAlliance')?.addEventListener('click', () => {
+      const validIds = Object.keys(world.states || {}).filter((id) => world.states[id] && !world.states[id].isExiled);
+      const defaultMembers = ['TH', 'US'].filter((id) => world.states[id] && !world.states[id].isExiled);
+      const members = defaultMembers.length >= 2 ? defaultMembers : validIds.slice(0, 2);
       world.alliances.push({
         id: 'ALLIANCE_CUSTOM_' + (++world.nextId),
         name: `Coalition Pact #${world.alliances.length + 1}`,
-        type: 'Collective Defence',
-        members: ['TH', 'US'],
+        type: 'Collective Defense',
+        category: 'MILITARY_DEFENSE',
+        playerEdited: true,
+        members,
         foundedYear: world.year,
         cohesion: 85
       });
@@ -4689,6 +4719,7 @@
             </div>
           </div>
 
+          ${spyNet ? `
           <div class="bg-slate-950 p-3 rounded-lg border border-slate-800 space-y-2">
             <div class="font-bold text-sky-300">🕸️ แก้ไขเครือข่ายสายลับ (${spId} ➔ ${tgId}) & การต่อต้านข่าวกรอง</div>
             <div class="grid grid-cols-3 gap-2">
@@ -4706,7 +4737,10 @@
               </div>
             </div>
             <button id="btnSaveSpyNet" type="button" class="w-full py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">💾 บันทึกค่าเครือข่ายสายลับ & Counter-Intel</button>
-          </div>
+          </div>` : `
+          <div class="bg-amber-950/40 p-3 rounded-lg border border-amber-500/40 text-amber-200 text-xs">
+            ⚠️ กรุณาเลือกรัฐผู้ปฏิบัติการและรัฐเป้าหมายที่แตกต่างกัน (ไม่สามารถสร้างเครือข่ายสายลับต่อต้านตนเองได้)
+          </div>`}
 
           </div>
 
@@ -4748,10 +4782,14 @@
       renderEditCenter();
     });
     document.getElementById('btnSaveSpyNet')?.addEventListener('click', () => {
-      spyNet.networkStrength = Math.min(99, Math.max(5, Number(document.getElementById('inpSpyStrength').value) || 50));
-      spyNet.informantsCount = Math.max(0, Number(document.getElementById('inpSpyInformants').value) || 2);
+      if (!spyNet) {
+        showToast('⚠️ กรุณาเลือกรัฐผู้ปฏิบัติการและรัฐเป้าหมายที่แตกต่างกัน');
+        return;
+      }
+      spyNet.networkStrength = Engine.sanitizeEditNumber(document.getElementById('inpSpyStrength').value, spyNet.networkStrength, 0, 100);
+      spyNet.informantsCount = Engine.sanitizeEditNumber(document.getElementById('inpSpyInformants').value, spyNet.informantsCount, 0, 500, true);
       if (world.states[tgId]) {
-        world.states[tgId].counterIntelLevel = Math.min(99, Math.max(10, Number(document.getElementById('inpTargetCI').value) || 65));
+        world.states[tgId].counterIntelLevel = Engine.sanitizeEditNumber(document.getElementById('inpTargetCI').value, world.states[tgId].counterIntelLevel ?? 65, 0, 100);
       }
       renderEditCenter();
       showToast(`✅ บันทึกค่าเครือข่ายสายลับ (${spId}➔${tgId}) เรียบร้อยแล้ว`);
@@ -7711,10 +7749,10 @@
     if (resolved.type === 'state') {
       const st = resolved.data;
       document.getElementById('btnSaveInlineState')?.addEventListener('click', () => {
-        st.gdpB = Math.max(50, Number(document.getElementById('inpInlineStGdp').value) || st.gdpB);
-        st.treasuryB = Math.max(0, Number(document.getElementById('inpInlineStTreasury').value) || 0);
-        st.stability = Math.min(100, Math.max(0, Number(document.getElementById('inpInlineStStab').value) || 75));
-        st.approval = Math.min(100, Math.max(0, Number(document.getElementById('inpInlineStApp').value) || 75));
+        st.gdpB = Engine.sanitizeEditNumber(document.getElementById('inpInlineStGdp').value, st.gdpB, 1, 1e6);
+        st.treasuryB = Engine.sanitizeEditNumber(document.getElementById('inpInlineStTreasury').value, st.treasuryB, 0, 5e5);
+        st.stability = Engine.sanitizeEditNumber(document.getElementById('inpInlineStStab').value, st.stability, 0, 100);
+        st.approval = Engine.sanitizeEditNumber(document.getElementById('inpInlineStApp').value, st.approval, 0, 100);
         st.policy = document.getElementById('selInlineStPolicy').value;
         renderDedicatedEntityPage();
         renderTopBar();
@@ -7725,12 +7763,13 @@
     if (resolved.type === 'city') {
       const c = resolved.data;
       document.getElementById('btnSaveInlineCity')?.addEventListener('click', () => {
-        c.popM = Math.max(0.1, Number(document.getElementById('inpInlineCityPop').value) || c.popM);
-        c.infrastructure = Math.min(100, Math.max(10, Number(document.getElementById('inpInlineCityInfra').value) || 80));
-        c.economy = Math.min(100, Math.max(10, Number(document.getElementById('inpInlineCityEcon').value) || 80));
-        c.troops = Math.max(0, Number(document.getElementById('inpInlineCityTroops').value) || 0);
-        c.supplies.fuel = Math.max(0, Number(document.getElementById('inpInlineCityFuel').value) || 0);
-        c.supplies.ammo = Math.max(0, Number(document.getElementById('inpInlineCityAmmo').value) || 0);
+        c.popM = Engine.sanitizeEditNumber(document.getElementById('inpInlineCityPop').value, c.popM, 0.01, 150);
+        c.infrastructure = Engine.sanitizeEditNumber(document.getElementById('inpInlineCityInfra').value, c.infrastructure, 0, 100);
+        c.economy = Engine.sanitizeEditNumber(document.getElementById('inpInlineCityEcon').value, c.economy, 0, 100);
+        c.troops = Engine.sanitizeEditNumber(document.getElementById('inpInlineCityTroops').value, c.troops, 0, 5e7, true);
+        c.supplies.fuel = Engine.sanitizeEditNumber(document.getElementById('inpInlineCityFuel').value, c.supplies.fuel, 0, 1e7, true);
+        c.supplies.ammo = Engine.sanitizeEditNumber(document.getElementById('inpInlineCityAmmo').value, c.supplies.ammo, 0, 1e7, true);
+        if (world.states[c.stateId]) world.states[c.stateId].logisticsDirty = true;
         renderDedicatedEntityPage();
         renderTopBar();
         showToast(`✅ บันทึกข้อมูลเมือง ${c.name} เรียบร้อยแล้ว`);
@@ -7740,11 +7779,12 @@
     if (resolved.type === 'person') {
       const n = resolved.data;
       document.getElementById('btnSaveInlinePerson')?.addEventListener('click', () => {
-        n.age = Math.max(16, Number(document.getElementById('inpInlineNpcAge').value) || n.age);
-        n.intelligence = Math.min(99, Math.max(30, Number(document.getElementById('inpInlineNpcIq').value) || 75));
-        n.personality.ambition = Math.min(99, Math.max(10, Number(document.getElementById('inpInlineNpcAmb').value) || 60));
-        n.knowledge.military = Math.min(100, Math.max(0, Number(document.getElementById('inpInlineNpcMil').value) || 50));
-        n.satisfaction = Math.min(100, Math.max(0, Number(document.getElementById('inpInlineNpcSat').value) || 75));
+        n.age = Engine.sanitizeEditNumber(document.getElementById('inpInlineNpcAge').value, n.age, 16, 110, true);
+        n.intelligence = Engine.sanitizeEditNumber(document.getElementById('inpInlineNpcIq').value, n.intelligence, 0, 100, true);
+        n.personality.ambition = Engine.sanitizeEditNumber(document.getElementById('inpInlineNpcAmb').value, n.personality.ambition, 0, 100, true);
+        n.ambition = n.personality.ambition;
+        n.knowledge.military = Engine.sanitizeEditNumber(document.getElementById('inpInlineNpcMil').value, n.knowledge.military, 0, 100, true);
+        n.satisfaction = Engine.sanitizeEditNumber(document.getElementById('inpInlineNpcSat').value, n.satisfaction, 0, 100, true);
         n.grievance = 100 - n.satisfaction;
         renderDedicatedEntityPage();
         showToast(`✅ บันทึกข้อมูลบุคคล ${n.name} เรียบร้อยแล้ว`);
@@ -7769,11 +7809,11 @@
       const ar = resolved.data;
       document.getElementById('btnSaveInlineArmy')?.addEventListener('click', () => {
         ar.playerEdited = true;
-        ar.troops = Math.max(500, Number(document.getElementById('inpInlineArmyTroops').value) || ar.troops);
-        ar.readiness = Math.min(100, Math.max(10, Number(document.getElementById('inpInlineArmyReadiness').value) || 90));
-        ar.morale = Math.min(100, Math.max(10, Number(document.getElementById('inpInlineArmyMorale').value) || 85));
-        ar.training = Math.min(100, Math.max(10, Number(document.getElementById('inpInlineArmyTraining').value) || 85));
-        ar.reserveTroops = Math.max(0, Number(document.getElementById('inpInlineArmyReserve').value) || ar.reserveTroops);
+        ar.troops = Engine.sanitizeEditNumber(document.getElementById('inpInlineArmyTroops').value, ar.troops, 0, 5e7, true);
+        ar.readiness = Engine.sanitizeEditNumber(document.getElementById('inpInlineArmyReadiness').value, ar.readiness, 0, 100);
+        ar.morale = Engine.sanitizeEditNumber(document.getElementById('inpInlineArmyMorale').value, ar.morale, 0, 100);
+        ar.training = Engine.sanitizeEditNumber(document.getElementById('inpInlineArmyTraining').value, ar.training, 0, 100);
+        ar.reserveTroops = Engine.sanitizeEditNumber(document.getElementById('inpInlineArmyReserve').value, ar.reserveTroops, 0, 5e7, true);
         renderDedicatedEntityPage();
         showToast(`✅ บันทึกการแก้ไขกองทัพ ${ar.name} เรียบร้อยแล้ว`);
       });
@@ -7782,11 +7822,12 @@
     if (resolved.type === 'camp') {
       const cp = resolved.data;
       document.getElementById('btnSaveInlineCamp')?.addEventListener('click', () => {
-        cp.troops = Math.max(100, Number(document.getElementById('inpInlineCampTroops').value) || cp.troops);
-        cp.readiness = Math.min(100, Math.max(10, Number(document.getElementById('inpInlineCampReady').value) || 90));
-        cp.supplies.fuel = Math.max(0, Number(document.getElementById('inpInlineCampFuel').value) || 0);
-        cp.supplies.ammo = Math.max(0, Number(document.getElementById('inpInlineCampAmmo').value) || 0);
-        cp.supplies.rations = Math.max(0, Number(document.getElementById('inpInlineCampRations').value) || 0);
+        cp.troops = Engine.sanitizeEditNumber(document.getElementById('inpInlineCampTroops').value, cp.troops, 0, 5e7, true);
+        cp.readiness = Engine.sanitizeEditNumber(document.getElementById('inpInlineCampReady').value, cp.readiness, 0, 100);
+        cp.supplies.fuel = Engine.sanitizeEditNumber(document.getElementById('inpInlineCampFuel').value, cp.supplies.fuel, 0, 1e7, true);
+        cp.supplies.ammo = Engine.sanitizeEditNumber(document.getElementById('inpInlineCampAmmo').value, cp.supplies.ammo, 0, 1e7, true);
+        cp.supplies.rations = Engine.sanitizeEditNumber(document.getElementById('inpInlineCampRations').value, cp.supplies.rations, 0, 1e7, true);
+        if (world.states[cp.stateId]) world.states[cp.stateId].logisticsDirty = true;
         renderDedicatedEntityPage();
         showToast(`✅ บันทึกข้อมูลค่าย ${cp.name} เรียบร้อยแล้ว`);
       });
@@ -7795,10 +7836,10 @@
     if (resolved.type === 'ship_vessel') {
       const sh = resolved.data;
       document.getElementById('btnSaveInlineShip')?.addEventListener('click', () => {
-        sh.readiness = Math.min(100, Math.max(5, Number(document.getElementById('inpInlineShipReady').value) || 95));
-        sh.damage = Math.min(95, Math.max(0, Number(document.getElementById('inpInlineShipDmg').value) || 0));
-        sh.fuel = Math.max(0, Number(document.getElementById('inpInlineShipFuel').value) || sh.fuel);
-        sh.ammo = Math.max(0, Number(document.getElementById('inpInlineShipAmmo').value) || sh.ammo);
+        sh.readiness = Engine.sanitizeEditNumber(document.getElementById('inpInlineShipReady').value, sh.readiness, 0, 100);
+        sh.damage = Engine.sanitizeEditNumber(document.getElementById('inpInlineShipDmg').value, sh.damage, 0, 100);
+        sh.fuel = Engine.sanitizeEditNumber(document.getElementById('inpInlineShipFuel').value, sh.fuel, 0, 1e7, true);
+        sh.ammo = Engine.sanitizeEditNumber(document.getElementById('inpInlineShipAmmo').value, sh.ammo, 0, 1e7, true);
         renderDedicatedEntityPage();
         showToast(`✅ บันทึกข้อมูลเรือรบ ${sh.name} เรียบร้อยแล้ว`);
       });
@@ -7807,9 +7848,9 @@
     if (resolved.type === 'equipment' || resolved.type === 'aircraft' || resolved.type === 'ship') {
       const sp = resolved.data;
       document.getElementById('btnSaveInlineEq')?.addEventListener('click', () => {
-        sp.costM = Math.max(0.1, Number(document.getElementById('inpInlineEqCost').value) || sp.costM);
-        sp.fuelUse = Math.max(0.1, Number(document.getElementById('inpInlineEqFuel').value) || 1);
-        sp.maintNeed = Math.max(0.1, Number(document.getElementById('inpInlineEqMaint').value) || 1);
+        sp.costM = Engine.sanitizeEditNumber(document.getElementById('inpInlineEqCost').value, sp.costM, 0.1, 1e5);
+        sp.fuelUse = Engine.sanitizeEditNumber(document.getElementById('inpInlineEqFuel').value, sp.fuelUse ?? 1, 0.1, 1e5);
+        sp.maintNeed = Engine.sanitizeEditNumber(document.getElementById('inpInlineEqMaint').value, sp.maintNeed ?? 1, 0.1, 1e5);
         renderDedicatedEntityPage();
         showToast(`✅ บันทึกสเปกยุทโธปกรณ์ ${sp.name} เรียบร้อยแล้ว`);
       });
