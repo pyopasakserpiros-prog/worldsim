@@ -41,6 +41,7 @@ worldsim/
 │   ├── test_and_benchmark.js    # ชุดทดสอบอัตโนมัติ 466+ checks + 360-Day Benchmark + 5Y Determinism + 10Y Soak
 │   └── benchmark_results.json   # ผล Benchmark ล่าสุด
 ├── docs/                        # เอกสารอ้างอิงเฉพาะทาง (ACTOR_AUDIT, REAL_NAMES)
+├── ideas/                       # คลังไอเดียสำหรับพัฒนาในอนาคต (ยังไม่อนุมัติจนกว่าเจ้าของโครงการสั่ง)
 ├── World2026_*Report.md         # รายงานตรวจบัคและความเป็นกลางสำหรับรอบพัฒนาปัจจุบัน
 └── .agents/skills/              # Project skills สำหรับ AI ที่ทำงานใน repo นี้
 ```

@@ -54,7 +54,7 @@ include_files = [
     "ROADMAP.md",
     "index.html",
 ]
-include_dirs = ["src", "tools", "tests", "docs", ".agents"]
+include_dirs = ["src", "tools", "tests", "docs", "ideas", ".agents"]
 exclude_names = {".DS_Store", ".agent_cmd", ".agent_out", ".agent_status", "agent_runner.sh", "runner.log", "node_modules"}
 
 entries = []
