@@ -3158,6 +3158,63 @@
     return world;
   }
 
+  function sanitizeWorldSchema(world) {
+    if (!world || typeof world !== 'object') return world;
+    if (!Number.isFinite(Number(world.seed))) world.seed = 202611717;
+    if (!Number.isFinite(Number(world.tick))) world.tick = 0;
+    if (!Number.isFinite(Number(world.year))) world.year = 2026;
+    if (!Number.isFinite(Number(world.dayOfYear))) world.dayOfYear = 1;
+    if (!Number.isFinite(Number(world.nextId))) world.nextId = 1000;
+
+    const dictKeys = ['states', 'cities', 'camps', 'carriers', 'npcs', 'armies', 'navies', 'airForces', 'militaryUnits', 'ships', 'battles'];
+    dictKeys.forEach((k) => {
+      if (!world[k] || typeof world[k] !== 'object' || Array.isArray(world[k])) world[k] = {};
+      Object.keys(world[k]).forEach((id) => {
+        if (!world[k][id] || typeof world[k][id] !== 'object') delete world[k][id];
+      });
+    });
+
+    const arrKeys = ['wars', 'alliances', 'companies', 'convoys', 'sorties', 'chronicle', 'armsContracts', 'proxyOps'];
+    arrKeys.forEach((k) => {
+      if (!Array.isArray(world[k])) world[k] = [];
+      else world[k] = world[k].filter((x) => x && typeof x === 'object');
+    });
+
+    if (!world.metrics || typeof world.metrics !== 'object') world.metrics = { recruitments: 0, promotions: 0, retirements: 0, deaths: 0 };
+
+    Object.values(world.states).forEach((st) => {
+      if (!Number.isFinite(Number(st.gdpB))) st.gdpB = 200;
+      if (!Number.isFinite(Number(st.treasuryB))) st.treasuryB = 50;
+      if (!st.positions || typeof st.positions !== 'object') st.positions = {};
+      if (!st.relations || typeof st.relations !== 'object') st.relations = {};
+    });
+
+    if (world.partyV260 && typeof world.partyV260 === 'object') {
+      if (!world.partyV260.parties || typeof world.partyV260.parties !== 'object') world.partyV260.parties = {};
+      if (!Number.isFinite(Number(world.partyV260.nextId))) world.partyV260.nextId = 1;
+      ['elections', 'coalitions', 'archive', 'bans', 'contests', 'mergerTalks', 'interferences'].forEach((k) => {
+        if (!Array.isArray(world.partyV260[k])) world.partyV260[k] = [];
+      });
+      if (!world.partyV260.stats || typeof world.partyV260.stats !== 'object') world.partyV260.stats = { linkFires: {}, foundedByCounts: {} };
+    }
+
+    if (world.summitV230 && typeof world.summitV230 === 'object') {
+      if (!Number.isFinite(Number(world.summitV230.nextId))) world.summitV230.nextId = 1;
+      ['talks', 'treaties', 'archive'].forEach((k) => {
+        if (!Array.isArray(world.summitV230[k])) world.summitV230[k] = [];
+      });
+      if (!world.summitV230.cooldowns || typeof world.summitV230.cooldowns !== 'object') world.summitV230.cooldowns = {};
+      if (!world.summitV230.talkCountsByType || typeof world.summitV230.talkCountsByType !== 'object') world.summitV230.talkCountsByType = {};
+    }
+
+    world._inTick160 = false;
+    world._inEnsureDeepV150 = false;
+    world._inHandleSuccessionV250 = false;
+    world._inSyncLegacyParliamentV260 = false;
+    world._forceGraphSync = false;
+    return world;
+  }
+
   function runBenchmarkSuite(horizons = [30, 90, 180, 360, 1825, 3650]) {
     const results = [];
     for (const days of horizons) {
@@ -5410,7 +5467,8 @@
     if (!world || world._inEnsureDeepV150) return;
     const anyArmyCorrupt = Object.values(world.armies || {}).some((a) => !a || a.troops === undefined || !a.equipmentSummary || !a.logisticsSummary);
     const anyUnitCorrupt = Object.values(world.militaryUnits || {}).some((u) => !u || !Array.isArray(u.brigades));
-    if (!anyArmyCorrupt && !anyUnitCorrupt && world._deepGraphTick !== undefined && world.tick - world._deepGraphTick < 60 && !world._forceGraphSync && world.ships && Object.keys(world.ships).length > 0) return;
+    const hasCompleteGraph = world.armies && Object.keys(world.armies).length > 0 && world.ships && Object.keys(world.ships).length > 0 && world.airForces && Object.keys(world.airForces).length > 0 && world.navies && Object.keys(world.navies).length > 0;
+    if (!anyArmyCorrupt && !anyUnitCorrupt && !world._forceGraphSync && hasCompleteGraph && (world._v170 || (world._deepGraphTick !== undefined && world.tick - world._deepGraphTick < 60))) return;
     world._deepGraphTick = world.tick;
     world._inEnsureDeepV150 = true;
     try {
@@ -5804,6 +5862,7 @@
     });
     } finally {
       world._inEnsureDeepV150 = false;
+      world._forceGraphSync = false;
     }
   }
 
@@ -8127,6 +8186,7 @@
   function toggleAutonomousSandbox(world, on) {
     ensureTrackers(world);
     world.aiSandbox = on === undefined ? !world.aiSandbox : !!on;
+    world.autonomousSandbox = world.aiSandbox;
     return world.aiSandbox;
   }
 
@@ -8670,11 +8730,14 @@
       st.resources12 = { ...resProf };
     }
     if (!st.resources) st.resources = st.resources12;
+    const hadStrategicRes = !!st.strategicResources;
     ensureStateStrategicResources(world, st);
-    st.strategicResources.oil = st.resources12.oil;
-    st.strategicResources.semiconductors = st.resources12.semiconductors;
-    st.strategicResources.rareEarths = st.resources12.rareEarths;
-    st.strategicResources.foodGrain = st.resources12.foodGrain;
+    if (!hadStrategicRes) {
+      st.strategicResources.oil = st.resources12.oil;
+      st.strategicResources.semiconductors = st.resources12.semiconductors;
+      st.strategicResources.rareEarths = st.resources12.rareEarths;
+      st.strategicResources.foodGrain = st.resources12.foodGrain;
+    }
 
     // 9 Industrial Sectors (Section 27)
     if (!st.industrialSectors) {
@@ -9496,6 +9559,7 @@
   function ensureWorldSystemsV170(world) {
     if (!world) return world;
     const rng = new SeededRNG((world.seed || 202611717) + 170);
+    if (!Array.isArray(world.companies)) world.companies = [];
 
     // 1. Add the 18 New States (bringing total initial states from 18 to 36!)
     NEW_STATES_V170.forEach((cfg) => {
@@ -9519,22 +9583,24 @@
       }
     });
 
-    // 2. Apply City Reassignments (splitting EU -> FR/DE/IT/PL/ES, ME -> SA/AE/ME, SG -> MY/SG, and Songkhla/Hat Yai)
-    Object.entries(CITY_REASSIGNMENTS_V170).forEach(([cid, rinfo]) => {
-      const c = world.cities[cid];
-      if (c && world.states[rinfo.stateId]) {
-        c.stateId = rinfo.stateId;
-        c.originalOwnerId = rinfo.stateId;
-        c.currentOwnerId = rinfo.stateId;
-        c.name = rinfo.name;
-        c.isCapital = rinfo.isCapital;
-        c.lon = rinfo.lon;
-        c.lat = rinfo.lat;
-        c.geo = rinfo.geo;
-        c.x = rinfo.x;
-        c.y = rinfo.y;
-      }
-    });
+    // 2. Apply City Reassignments (splitting EU -> FR/DE/IT/PL/ES, ME -> SA/AE/ME, SG -> MY/SG, and Songkhla/Hat Yai) — initial v1.7.0 upgrade only
+    if (!world._v170) {
+      Object.entries(CITY_REASSIGNMENTS_V170).forEach(([cid, rinfo]) => {
+        const c = world.cities[cid];
+        if (c && world.states[rinfo.stateId]) {
+          c.stateId = rinfo.stateId;
+          c.originalOwnerId = rinfo.stateId;
+          c.currentOwnerId = rinfo.stateId;
+          c.name = rinfo.name;
+          c.isCapital = rinfo.isCapital;
+          c.lon = rinfo.lon;
+          c.lat = rinfo.lat;
+          c.geo = rinfo.geo;
+          c.x = rinfo.x;
+          c.y = rinfo.y;
+        }
+      });
+    }
 
     // 3. Add the 227 New Cities (bringing total initial cities to 335!)
     NEW_CITIES_V170.forEach((c) => {
@@ -9679,8 +9745,10 @@
     }
 
     // Force entity & military graph sync once after adding new states/camps
-    world._forceGraphSync = true;
-    ensureDeepMilitaryGraphV150(world);
+    if (!world._v170 || !world.armies || Object.keys(world.armies).length === 0 || !world.ships || Object.keys(world.ships).length === 0) {
+      world._forceGraphSync = true;
+      ensureDeepMilitaryGraphV150(world);
+    }
     world._v170 = true;
     world.version = VERSION;
     return world;
@@ -10453,7 +10521,6 @@
     if (!world || !world.states) return world;
     _origMigrateWorldV170(world);
     ensureWorldSystemsV170(world);
-    validateAndHealWorld(world);
     return world;
   };
 
@@ -12861,26 +12928,41 @@
   // Master v2.0.0 Initialization & Step Hook
   function ensureWorldSystemsV200(world) {
     if (!world) return world;
-    ensureWorldSystemsV170(world);
+    if (!world._v170) ensureWorldSystemsV170(world);
 
     Object.values(world.states).forEach((st) => {
       ensurePoliticalSimulationV200(world, st);
     });
-    const npcsByState = {};
-    Object.values(world.npcs).forEach((npc) => {
-      if (!npc.alive) return;
-      ensureNPCPowerModelV200(world, npc);
-      if (!npc.retired) {
-        (npcsByState[npc.stateId] = npcsByState[npc.stateId] || []).push(npc);
-      }
-    });
-    ensureMilitaryWarfareV200(world);
-    ensureDiplomacyAndIntelV200(world);
-    enrichCompaniesConnectionV200(world);
+    if (!world._v200) {
+      const npcsByState = {};
+      Object.values(world.npcs).forEach((npc) => {
+        if (!npc.alive) return;
+        ensureNPCPowerModelV200(world, npc);
+        if (!npc.retired) {
+          (npcsByState[npc.stateId] = npcsByState[npc.stateId] || []).push(npc);
+        }
+      });
+      ensureMilitaryWarfareV200(world);
+      ensureDiplomacyAndIntelV200(world);
+      enrichCompaniesConnectionV200(world);
 
-    Object.keys(world.states).forEach((stId) => {
-      analyzeStatePowerNetwork(world, stId, npcsByState[stId] || []);
-    });
+      Object.keys(world.states).forEach((stId) => {
+        analyzeStatePowerNetwork(world, stId, npcsByState[stId] || []);
+      });
+    } else {
+      Object.values(world.npcs).forEach((npc) => {
+        if (npc && npc.alive && npc.realInfluence === undefined) {
+          ensureNPCPowerModelV200(world, npc);
+        }
+      });
+      ensureMilitaryWarfareV200(world);
+      ensureDiplomacyAndIntelV200(world);
+      (world.companies || []).forEach((co) => {
+        if (co && co.strategicImportance === undefined) {
+          co.strategicImportance = clamp(Math.round(60 + (co.capitalB || 30) * 0.3 + (co.rndLevel || 80) * 0.15), 40, 99);
+        }
+      });
+    }
 
     world._v200 = true;
     world.version = VERSION;
@@ -13974,11 +14056,13 @@
       const rp = c.regionalPolitics;
       rp.governorId = c.governorId;
       rp.governorName = gov ? gov.name : 'ว่าง';
-      const tierBonus = c.tier === 1 ? 26 : c.tier === 2 ? 16 : 6;
-      const govSkill = gov ? ((gov.politicalPower || 65) * 0.35 + (gov.charisma || 65) * 0.3 + (gov.competence || 65) * 0.2) : 40;
-      rp.nationalSteppingStoneScore = clamp(Math.round(tierBonus + govSkill * 0.55 + (rp.regionalParliament?.localSupportPct || 65) * 0.25), 15, 99);
-      rp.isNationalContender = rp.nationalSteppingStoneScore >= 72 && c.tier <= 2;
-      if (gov) {
+      if (rp.nationalSteppingStoneScore === undefined || rp.nationalSteppingStoneScore === 0) {
+        const tierBonus = c.tier === 1 ? 26 : c.tier === 2 ? 16 : 6;
+        const govSkill = gov ? ((gov.politicalPower || 65) * 0.35 + (gov.charisma || 65) * 0.3 + (gov.competence || 65) * 0.2) : 40;
+        rp.nationalSteppingStoneScore = clamp(Math.round(tierBonus + govSkill * 0.55 + (rp.regionalParliament?.localSupportPct || 65) * 0.25), 15, 99);
+        rp.isNationalContender = rp.nationalSteppingStoneScore >= 72 && c.tier <= 2;
+      }
+      if (gov && gov.nationalSteppingStoneScore === undefined) {
         gov.isMetropolitanGovernor = c.tier <= 2;
         gov.nationalSteppingStoneScore = rp.nationalSteppingStoneScore;
       }
@@ -14731,7 +14815,7 @@
       } else {
         const cur = world.alliances[idx];
         const cleanedMembers = (cur.members || []).filter((m) => m !== 'EU' && world.states[m]);
-        if (!cur.playerEdited) {
+        if (!cur.playerEdited && !world._v210) {
           ca.members.forEach((m) => { if (!cleanedMembers.includes(m)) cleanedMembers.push(m); });
         }
         Object.assign(cur, {
@@ -14769,7 +14853,10 @@
     });
 
     Object.keys(world.states).forEach((stId) => {
-      evaluateStateAllianceCalculusV210(world, stId);
+      const stObj = world.states[stId];
+      if (!world._v210 || !stObj.allianceEvaluation || (world.alliances || []).some((al) => al.members?.includes(stId) && !al.memberStatesData?.[stId])) {
+        evaluateStateAllianceCalculusV210(world, stId);
+      }
     });
   }
 
@@ -31680,11 +31767,14 @@
         const oppSeats = totalSeats - govSeats;
 
         w._inSyncLegacyParliamentV260 = true;
-        st.parliament._rawCoalitionSeatsV260 = govSeats;
-        st.parliament._rawOppositionSeatsV260 = oppSeats;
-        st.parliament.coalitionSeats = govSeats;
-        st.parliament.oppositionSeats = oppSeats;
-        w._inSyncLegacyParliamentV260 = false;
+        try {
+          st.parliament._rawCoalitionSeatsV260 = govSeats;
+          st.parliament._rawOppositionSeatsV260 = oppSeats;
+          st.parliament.coalitionSeats = govSeats;
+          st.parliament.oppositionSeats = oppSeats;
+        } finally {
+          w._inSyncLegacyParliamentV260 = false;
+        }
         return;
       }
     }
@@ -41502,9 +41592,44 @@
     }
   }
 
+  function ensureWorldSystemsV271(world) {
+    if (!world || typeof world !== 'object') return world;
+    if (world.aiSandbox === undefined) world.aiSandbox = true;
+    world.autonomousSandbox = !!world.aiSandbox;
+    world._v271 = true;
+    world.version = VERSION;
+    return world;
+  }
+
+  const _origCreateInitialWorldV271 = createInitialWorld;
+  createInitialWorld = function (seed = 202611717) {
+    const world = _origCreateInitialWorldV271(seed);
+    return ensureWorldSystemsV271(world);
+  };
+
+  const _origMigrateWorldV271 = migrateWorld;
+  migrateWorld = function (world) {
+    if (!world || typeof world !== 'object') return world;
+    sanitizeWorldSchema(world);
+    rebindWorldAliases(world);
+    if (!world.dynasties || Object.keys(world.dynasties).length === 0) {
+      if (typeof ensureDynastyTracking === 'function') ensureDynastyTracking(world);
+    }
+    _origMigrateWorldV271(world);
+    ensureWorldSystemsV271(world);
+    rebindWorldAliases(world);
+    validateAndHealWorld(world);
+    return world;
+  };
+
   const _origStepDayV271 = stepDay;
   stepDay = function (world, rngInstance = null) {
-    if (world) world.autonomousSandbox = true;
+    if (!world || !world.states) return world;
+    if (!world._v271 || !world._v270 || !world._v260 || !world._v160) {
+      migrateWorld(world);
+    }
+    if (world.aiSandbox === undefined) world.aiSandbox = true;
+    world.autonomousSandbox = !!world.aiSandbox;
     _origStepDayV271(world, rngInstance);
     const rng = new SeededRNG(((world.seed || 2026) + (world.tick || 1) * 193877) >>> 0);
     runAutonomousFullAgencyCycleV271(world, rng);

@@ -683,7 +683,7 @@
         const path = new Path2D();
         poly.forEach((v, k) => (k ? path.lineTo(v.x, v.y) : path.moveTo(v.x, v.y)));
         path.closePath();
-        return { c: it.c, idx: i, poly, path };
+        return { c: it.c, cityId: it.c.id, idx: i, poly, path };
       });
       const prov = new Path2D();
       cells.forEach((cell) => {
@@ -775,7 +775,11 @@
   function updateOwnership() {
     const terr = buildTerritory();
     let sig = uiState.mapColorMode + '|';
-    Object.keys(terr).forEach((g) => terr[g].cells.forEach((cell) => { sig += cityBaseColor(cell.c) + (cell.c.isOccupied ? cell.c.originalOwnerId : '') + cell.c.stateId + ','; }));
+    Object.keys(terr).forEach((g) => terr[g].cells.forEach((cell) => {
+      const c = (cell.cityId && world.cities[cell.cityId]) || cell.c;
+      if (!c) return;
+      sig += cityBaseColor(c) + (c.isOccupied ? c.originalOwnerId : '') + c.stateId + ',';
+    }));
     if (sig === MS.ownSig) return false;
     MS.ownSig = sig;
     Object.keys(terr).forEach((g) => {
@@ -783,20 +787,25 @@
       const fills = {};
       T.hatch = [];
       T.cells.forEach((cell) => {
-        const col = mixHex(cityBaseColor(cell.c), LAND_DARK, 0.4);
+        const c = (cell.cityId && world.cities[cell.cityId]) || cell.c;
+        if (!c) return;
+        const col = mixHex(cityBaseColor(c), LAND_DARK, 0.4);
         if (!fills[col]) fills[col] = new Path2D();
         fills[col].addPath(cell.path);
-        if (cell.c.isOccupied && cell.c.originalOwnerId !== cell.c.stateId) T.hatch.push({ path: cell.path, color: stateColor(cell.c.originalOwnerId) });
+        if (c.isOccupied && c.originalOwnerId !== c.stateId) T.hatch.push({ path: cell.path, color: stateColor(c.originalOwnerId) });
       });
       T.fills = fills;
       const fr = new Path2D();
       T.cells.forEach((cell) => {
+        const c = (cell.cityId && world.cities[cell.cityId]) || cell.c;
+        if (!c) return;
         const n = cell.poly.length;
         for (let k = 0; k < n; k++) {
           const a = cell.poly[k];
           if (a.lab < 0) continue;
           const other = T.cells[a.lab];
-          if (!other || other.c.stateId === cell.c.stateId) continue;
+          const otherC = other ? ((other.cityId && world.cities[other.cityId]) || other.c) : null;
+          if (!otherC || otherC.stateId === c.stateId) continue;
           const b = cell.poly[(k + 1) % n];
           fr.moveTo(a.x, a.y); fr.lineTo(b.x, b.y);
         }
@@ -1585,7 +1594,13 @@
     let owner = null;
     if (country && country.g && MS.terr && MS.terr[country.g]) {
       let bestD = Infinity;
-      MS.terr[country.g].cells.forEach((cell) => { const p = cityDisp(cell.c); const d = Math.hypot(p[0] - wp.x, p[1] - wp.y); if (d < bestD) { bestD = d; owner = cell.c; } });
+      MS.terr[country.g].cells.forEach((cell) => {
+        const c = (cell.cityId && world.cities[cell.cityId]) || cell.c;
+        if (!c) return;
+        const p = cityDisp(c);
+        const d = Math.hypot(p[0] - wp.x, p[1] - wp.y);
+        if (d < bestD) { bestD = d; owner = c; }
+      });
     }
     uiState.mapPoint = { dx: wp.x, dy: wp.y, countryIso: country ? country.iso : null, countryName: country ? country.name : null, ownerStateId: owner ? owner.stateId : null, nearCityId: owner ? owner.id : null, sea: country ? null : seaNameAtDisp(wp.x, wp.y), land: !!country };
     uiState.selectedMapEntityType = 'point';
@@ -12563,47 +12578,173 @@
       });
     }
 
-    document.getElementById('btnSaveWorldJson')?.addEventListener('click', () => {
+    function resetMapCachesOnWorldLoad() {
+      MS.terr = null;
+      MS.terrSig = '';
+      MS.ownSig = '';
+      MS.baseKey = '';
+      MS.baseInfo = null;
+      MS.cityPos = {};
+      MS.hits = [];
+      MS.pulses = [];
+      uiState.mapPoint = null;
+      uiState.mapNearby = [];
+    }
+
+    function idbPutSave(key, val) {
+      return new Promise((resolve) => {
+        try {
+          if (typeof indexedDB === 'undefined') { resolve(false); return; }
+          const req = indexedDB.open('World2026_SaveDB', 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('slots')) db.createObjectStore('slots');
+          };
+          req.onsuccess = () => {
+            try {
+              const db = req.result;
+              const tx = db.transaction('slots', 'readwrite');
+              tx.objectStore('slots').put(val, key);
+              tx.oncomplete = () => { db.close(); resolve(true); };
+              tx.onerror = () => { db.close(); resolve(false); };
+            } catch (e) { resolve(false); }
+          };
+          req.onerror = () => resolve(false);
+        } catch (e) { resolve(false); }
+      });
+    }
+
+    function idbGetSave(key) {
+      return new Promise((resolve) => {
+        try {
+          if (typeof indexedDB === 'undefined') { resolve(null); return; }
+          const req = indexedDB.open('World2026_SaveDB', 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('slots')) db.createObjectStore('slots');
+          };
+          req.onsuccess = () => {
+            try {
+              const db = req.result;
+              const tx = db.transaction('slots', 'readonly');
+              const getReq = tx.objectStore('slots').get(key);
+              getReq.onsuccess = () => { db.close(); resolve(getReq.result || null); };
+              getReq.onerror = () => { db.close(); resolve(null); };
+            } catch (e) { resolve(null); }
+          };
+          req.onerror = () => resolve(null);
+        } catch (e) { resolve(null); }
+      });
+    }
+
+    function applyLoadedWorldJson(rawText, sourceLabel = 'Save') {
+      const candidate = JSON.parse(rawText);
+      if (!candidate || typeof candidate !== 'object' || !candidate.states || typeof candidate.states !== 'object' || Object.keys(candidate.states).length === 0 || !candidate.cities || !candidate.npcs) {
+        throw new Error('โครงสร้างไฟล์บันทึกไม่ถูกต้อง (missing states/cities/npcs)');
+      }
+      Engine.migrateWorld(candidate);
+      world = candidate;
+      resetMapCachesOnWorldLoad();
+      if (uiState.dossierStateId && !world.states[uiState.dossierStateId]) {
+        uiState.dossierStateId = Object.keys(world.states)[0] || null;
+      }
+      if (uiState.dossierCityId && !world.cities[uiState.dossierCityId]) {
+        uiState.dossierCityId = Object.keys(world.cities)[0] || null;
+      }
+      if (uiState.selectedEditStateId && !world.states[uiState.selectedEditStateId]) {
+        uiState.selectedEditStateId = Object.keys(world.states)[0] || null;
+      }
+      if (uiState.selectedEditCityId && !world.cities[uiState.selectedEditCityId]) {
+        uiState.selectedEditCityId = Object.keys(world.cities)[0] || null;
+      }
+      if (uiState.selectedEditCampId && !world.camps[uiState.selectedEditCampId]) {
+        uiState.selectedEditCampId = Object.keys(world.camps || {})[0] || null;
+      }
+      if (uiState.selectedEditNpcId && !world.npcs[uiState.selectedEditNpcId]) {
+        uiState.selectedEditNpcId = Object.keys(world.npcs)[0] || null;
+      }
+      uiState.selectedMapEntityType = null;
+      uiState.selectedMapEntityId = null;
+      uiState.currentEntityUri = 'world:WORLD';
+      uiState.navHistory = [];
+      uiState.entityHistoryStack = [];
+      if (simInterval) {
+        clearInterval(simInterval);
+        simInterval = null;
+      }
+      startSimulationLoop();
+      document.getElementById('topSysDropdown')?.classList.add('hidden');
+      renderAll();
+      showToast(`📂 โหลดข้อมูลโลก (${sourceLabel}) วันที่ ${world.dateString} สำเร็จ!`);
+    }
+
+    document.getElementById('btnSaveWorldJson')?.addEventListener('click', async () => {
       const json = Engine.serializeWorldForSave(world);
-      let slotSaved = false;
+      const idbOk = await idbPutSave('latest', json);
+      let lsOk = false;
       let slotErr = null;
-      try {
-        localStorage.setItem('WORLD2026_V1_17_17_SAVE', json);
-        slotSaved = true;
-      } catch (err) {
-        slotErr = err;
-        console.warn('[World2026UI] localStorage save failed:', err);
+      if (!idbOk && json.length < 4 * 1024 * 1024) {
+        try {
+          localStorage.setItem('WORLD2026_V1_17_17_SAVE', json);
+          lsOk = true;
+        } catch (err) {
+          slotErr = err;
+          console.warn('[World2026UI] localStorage save failed:', err);
+        }
       }
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
+      a.style.display = 'none';
       a.href = url;
       a.download = `World2026_v${String(Engine.VERSION || '2.7.2').replace(/\./g, '_')}_Save_${world.dateString}.json`;
+      document.body.appendChild(a);
       a.click();
+      a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
       const kb = (json.length / 1024).toFixed(1);
-      if (slotSaved) {
-        showToast(`💾 บันทึกไฟล์ Save (${kb} KB) ลงเบราว์เซอร์และดาวน์โหลดแล้ว`);
+      if (idbOk || lsOk) {
+        showToast(`💾 บันทึกไฟล์ Save (${kb} KB) ลง ${idbOk ? 'IndexedDB' : 'เบราว์เซอร์'} และดาวน์โหลด .json แล้ว`);
       } else {
-        const reason = slotErr?.name === 'QuotaExceededError' ? 'พื้นที่ localStorage เต็ม (เกิน 5MB)' : (slotErr?.message || 'Storage Error');
+        const reason = slotErr?.name === 'QuotaExceededError' ? 'พื้นที่เบราว์เซอร์เต็ม' : (slotErr?.message || 'Storage Unavailable');
         showToast(`⚠️ บันทึกในเบราว์เซอร์ไม่สำเร็จ (${reason}) — ดาวน์โหลดไฟล์ .json (${kb} KB) สำรองให้แล้ว`);
       }
     });
 
-    document.getElementById('btnLoadWorldSlot')?.addEventListener('click', () => {
+    document.getElementById('btnLoadWorldSlot')?.addEventListener('click', async () => {
       try {
-        const raw = localStorage.getItem('WORLD2026_V1_17_17_SAVE');
+        let raw = await idbGetSave('latest');
+        let src = 'IndexedDB';
         if (!raw) {
-          showToast('⚠️ ยังไม่มีข้อมูล Save ในเบราว์เซอร์');
+          raw = localStorage.getItem('WORLD2026_V1_17_17_SAVE');
+          src = 'localStorage';
+        }
+        if (!raw) {
+          showToast('⚠️ ยังไม่มีข้อมูล Save ในเบราว์เซอร์ (ใช้ปุ่ม 📥 Import .json เพื่อโหลดจากไฟล์)');
           return;
         }
-        world = JSON.parse(raw);
-        Engine.migrateWorld(world);
-        renderAll();
-        showToast(`📂 โหลดข้อมูลโลกวันที่ ${world.dateString} สำเร็จ!`);
+        applyLoadedWorldJson(raw, src);
       } catch (err) {
         console.error('[World2026UI] Load save failed:', err);
         showToast(`⚠️ ไม่สามารถอ่านข้อมูล Save ได้: ${err?.message || 'JSON Error'}`);
+      }
+    });
+
+    const inpImport = document.getElementById('inpImportWorldJson');
+    document.getElementById('btnImportWorldJson')?.addEventListener('click', () => {
+      inpImport?.click();
+    });
+    inpImport?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const raw = await file.text();
+        applyLoadedWorldJson(raw, file.name);
+      } catch (err) {
+        console.error('[World2026UI] Import JSON failed:', err);
+        showToast(`⚠️ นำเข้าไฟล์ .json ไม่สำเร็จ: ${err?.message || 'Invalid JSON'}`);
+      } finally {
+        e.target.value = '';
       }
     });
 

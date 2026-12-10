@@ -89,6 +89,10 @@
               <button id="btnSaveWorldJson" class="flex-1 py-1.5 rounded bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white font-bold border border-emerald-500/40">💾 Save</button>
               <button id="btnLoadWorldSlot" class="flex-1 py-1.5 rounded bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white font-bold border border-sky-500/40">📂 Load</button>
             </div>
+            <div class="flex gap-2">
+              <button id="btnImportWorldJson" type="button" class="w-full py-1.5 rounded bg-amber-600/20 hover:bg-amber-600 text-amber-300 hover:text-white font-bold border border-amber-500/40">📥 Import .json</button>
+              <input id="inpImportWorldJson" type="file" accept=".json,application/json" class="hidden" />
+            </div>
             <div class="font-bold text-slate-300 border-b border-slate-800 pb-1 pt-1">📊 สถานะโลกปัจจุบัน</div>
             <div class="grid grid-cols-2 gap-1 text-[11px] text-slate-300">
               <div>🧠 NPCs: <span id="topNpcCount" class="font-bold text-emerald-400">155</span></div>
@@ -3744,6 +3748,63 @@
     return world;
   }
 
+  function sanitizeWorldSchema(world) {
+    if (!world || typeof world !== 'object') return world;
+    if (!Number.isFinite(Number(world.seed))) world.seed = 202611717;
+    if (!Number.isFinite(Number(world.tick))) world.tick = 0;
+    if (!Number.isFinite(Number(world.year))) world.year = 2026;
+    if (!Number.isFinite(Number(world.dayOfYear))) world.dayOfYear = 1;
+    if (!Number.isFinite(Number(world.nextId))) world.nextId = 1000;
+
+    const dictKeys = ['states', 'cities', 'camps', 'carriers', 'npcs', 'armies', 'navies', 'airForces', 'militaryUnits', 'ships', 'battles'];
+    dictKeys.forEach((k) => {
+      if (!world[k] || typeof world[k] !== 'object' || Array.isArray(world[k])) world[k] = {};
+      Object.keys(world[k]).forEach((id) => {
+        if (!world[k][id] || typeof world[k][id] !== 'object') delete world[k][id];
+      });
+    });
+
+    const arrKeys = ['wars', 'alliances', 'companies', 'convoys', 'sorties', 'chronicle', 'armsContracts', 'proxyOps'];
+    arrKeys.forEach((k) => {
+      if (!Array.isArray(world[k])) world[k] = [];
+      else world[k] = world[k].filter((x) => x && typeof x === 'object');
+    });
+
+    if (!world.metrics || typeof world.metrics !== 'object') world.metrics = { recruitments: 0, promotions: 0, retirements: 0, deaths: 0 };
+
+    Object.values(world.states).forEach((st) => {
+      if (!Number.isFinite(Number(st.gdpB))) st.gdpB = 200;
+      if (!Number.isFinite(Number(st.treasuryB))) st.treasuryB = 50;
+      if (!st.positions || typeof st.positions !== 'object') st.positions = {};
+      if (!st.relations || typeof st.relations !== 'object') st.relations = {};
+    });
+
+    if (world.partyV260 && typeof world.partyV260 === 'object') {
+      if (!world.partyV260.parties || typeof world.partyV260.parties !== 'object') world.partyV260.parties = {};
+      if (!Number.isFinite(Number(world.partyV260.nextId))) world.partyV260.nextId = 1;
+      ['elections', 'coalitions', 'archive', 'bans', 'contests', 'mergerTalks', 'interferences'].forEach((k) => {
+        if (!Array.isArray(world.partyV260[k])) world.partyV260[k] = [];
+      });
+      if (!world.partyV260.stats || typeof world.partyV260.stats !== 'object') world.partyV260.stats = { linkFires: {}, foundedByCounts: {} };
+    }
+
+    if (world.summitV230 && typeof world.summitV230 === 'object') {
+      if (!Number.isFinite(Number(world.summitV230.nextId))) world.summitV230.nextId = 1;
+      ['talks', 'treaties', 'archive'].forEach((k) => {
+        if (!Array.isArray(world.summitV230[k])) world.summitV230[k] = [];
+      });
+      if (!world.summitV230.cooldowns || typeof world.summitV230.cooldowns !== 'object') world.summitV230.cooldowns = {};
+      if (!world.summitV230.talkCountsByType || typeof world.summitV230.talkCountsByType !== 'object') world.summitV230.talkCountsByType = {};
+    }
+
+    world._inTick160 = false;
+    world._inEnsureDeepV150 = false;
+    world._inHandleSuccessionV250 = false;
+    world._inSyncLegacyParliamentV260 = false;
+    world._forceGraphSync = false;
+    return world;
+  }
+
   function runBenchmarkSuite(horizons = [30, 90, 180, 360, 1825, 3650]) {
     const results = [];
     for (const days of horizons) {
@@ -5996,7 +6057,8 @@
     if (!world || world._inEnsureDeepV150) return;
     const anyArmyCorrupt = Object.values(world.armies || {}).some((a) => !a || a.troops === undefined || !a.equipmentSummary || !a.logisticsSummary);
     const anyUnitCorrupt = Object.values(world.militaryUnits || {}).some((u) => !u || !Array.isArray(u.brigades));
-    if (!anyArmyCorrupt && !anyUnitCorrupt && world._deepGraphTick !== undefined && world.tick - world._deepGraphTick < 60 && !world._forceGraphSync && world.ships && Object.keys(world.ships).length > 0) return;
+    const hasCompleteGraph = world.armies && Object.keys(world.armies).length > 0 && world.ships && Object.keys(world.ships).length > 0 && world.airForces && Object.keys(world.airForces).length > 0 && world.navies && Object.keys(world.navies).length > 0;
+    if (!anyArmyCorrupt && !anyUnitCorrupt && !world._forceGraphSync && hasCompleteGraph && (world._v170 || (world._deepGraphTick !== undefined && world.tick - world._deepGraphTick < 60))) return;
     world._deepGraphTick = world.tick;
     world._inEnsureDeepV150 = true;
     try {
@@ -6390,6 +6452,7 @@
     });
     } finally {
       world._inEnsureDeepV150 = false;
+      world._forceGraphSync = false;
     }
   }
 
@@ -8713,6 +8776,7 @@
   function toggleAutonomousSandbox(world, on) {
     ensureTrackers(world);
     world.aiSandbox = on === undefined ? !world.aiSandbox : !!on;
+    world.autonomousSandbox = world.aiSandbox;
     return world.aiSandbox;
   }
 
@@ -9256,11 +9320,14 @@
       st.resources12 = { ...resProf };
     }
     if (!st.resources) st.resources = st.resources12;
+    const hadStrategicRes = !!st.strategicResources;
     ensureStateStrategicResources(world, st);
-    st.strategicResources.oil = st.resources12.oil;
-    st.strategicResources.semiconductors = st.resources12.semiconductors;
-    st.strategicResources.rareEarths = st.resources12.rareEarths;
-    st.strategicResources.foodGrain = st.resources12.foodGrain;
+    if (!hadStrategicRes) {
+      st.strategicResources.oil = st.resources12.oil;
+      st.strategicResources.semiconductors = st.resources12.semiconductors;
+      st.strategicResources.rareEarths = st.resources12.rareEarths;
+      st.strategicResources.foodGrain = st.resources12.foodGrain;
+    }
 
     // 9 Industrial Sectors (Section 27)
     if (!st.industrialSectors) {
@@ -10082,6 +10149,7 @@
   function ensureWorldSystemsV170(world) {
     if (!world) return world;
     const rng = new SeededRNG((world.seed || 202611717) + 170);
+    if (!Array.isArray(world.companies)) world.companies = [];
 
     // 1. Add the 18 New States (bringing total initial states from 18 to 36!)
     NEW_STATES_V170.forEach((cfg) => {
@@ -10105,22 +10173,24 @@
       }
     });
 
-    // 2. Apply City Reassignments (splitting EU -> FR/DE/IT/PL/ES, ME -> SA/AE/ME, SG -> MY/SG, and Songkhla/Hat Yai)
-    Object.entries(CITY_REASSIGNMENTS_V170).forEach(([cid, rinfo]) => {
-      const c = world.cities[cid];
-      if (c && world.states[rinfo.stateId]) {
-        c.stateId = rinfo.stateId;
-        c.originalOwnerId = rinfo.stateId;
-        c.currentOwnerId = rinfo.stateId;
-        c.name = rinfo.name;
-        c.isCapital = rinfo.isCapital;
-        c.lon = rinfo.lon;
-        c.lat = rinfo.lat;
-        c.geo = rinfo.geo;
-        c.x = rinfo.x;
-        c.y = rinfo.y;
-      }
-    });
+    // 2. Apply City Reassignments (splitting EU -> FR/DE/IT/PL/ES, ME -> SA/AE/ME, SG -> MY/SG, and Songkhla/Hat Yai) — initial v1.7.0 upgrade only
+    if (!world._v170) {
+      Object.entries(CITY_REASSIGNMENTS_V170).forEach(([cid, rinfo]) => {
+        const c = world.cities[cid];
+        if (c && world.states[rinfo.stateId]) {
+          c.stateId = rinfo.stateId;
+          c.originalOwnerId = rinfo.stateId;
+          c.currentOwnerId = rinfo.stateId;
+          c.name = rinfo.name;
+          c.isCapital = rinfo.isCapital;
+          c.lon = rinfo.lon;
+          c.lat = rinfo.lat;
+          c.geo = rinfo.geo;
+          c.x = rinfo.x;
+          c.y = rinfo.y;
+        }
+      });
+    }
 
     // 3. Add the 227 New Cities (bringing total initial cities to 335!)
     NEW_CITIES_V170.forEach((c) => {
@@ -10265,8 +10335,10 @@
     }
 
     // Force entity & military graph sync once after adding new states/camps
-    world._forceGraphSync = true;
-    ensureDeepMilitaryGraphV150(world);
+    if (!world._v170 || !world.armies || Object.keys(world.armies).length === 0 || !world.ships || Object.keys(world.ships).length === 0) {
+      world._forceGraphSync = true;
+      ensureDeepMilitaryGraphV150(world);
+    }
     world._v170 = true;
     world.version = VERSION;
     return world;
@@ -11039,7 +11111,6 @@
     if (!world || !world.states) return world;
     _origMigrateWorldV170(world);
     ensureWorldSystemsV170(world);
-    validateAndHealWorld(world);
     return world;
   };
 
@@ -13447,26 +13518,41 @@
   // Master v2.0.0 Initialization & Step Hook
   function ensureWorldSystemsV200(world) {
     if (!world) return world;
-    ensureWorldSystemsV170(world);
+    if (!world._v170) ensureWorldSystemsV170(world);
 
     Object.values(world.states).forEach((st) => {
       ensurePoliticalSimulationV200(world, st);
     });
-    const npcsByState = {};
-    Object.values(world.npcs).forEach((npc) => {
-      if (!npc.alive) return;
-      ensureNPCPowerModelV200(world, npc);
-      if (!npc.retired) {
-        (npcsByState[npc.stateId] = npcsByState[npc.stateId] || []).push(npc);
-      }
-    });
-    ensureMilitaryWarfareV200(world);
-    ensureDiplomacyAndIntelV200(world);
-    enrichCompaniesConnectionV200(world);
+    if (!world._v200) {
+      const npcsByState = {};
+      Object.values(world.npcs).forEach((npc) => {
+        if (!npc.alive) return;
+        ensureNPCPowerModelV200(world, npc);
+        if (!npc.retired) {
+          (npcsByState[npc.stateId] = npcsByState[npc.stateId] || []).push(npc);
+        }
+      });
+      ensureMilitaryWarfareV200(world);
+      ensureDiplomacyAndIntelV200(world);
+      enrichCompaniesConnectionV200(world);
 
-    Object.keys(world.states).forEach((stId) => {
-      analyzeStatePowerNetwork(world, stId, npcsByState[stId] || []);
-    });
+      Object.keys(world.states).forEach((stId) => {
+        analyzeStatePowerNetwork(world, stId, npcsByState[stId] || []);
+      });
+    } else {
+      Object.values(world.npcs).forEach((npc) => {
+        if (npc && npc.alive && npc.realInfluence === undefined) {
+          ensureNPCPowerModelV200(world, npc);
+        }
+      });
+      ensureMilitaryWarfareV200(world);
+      ensureDiplomacyAndIntelV200(world);
+      (world.companies || []).forEach((co) => {
+        if (co && co.strategicImportance === undefined) {
+          co.strategicImportance = clamp(Math.round(60 + (co.capitalB || 30) * 0.3 + (co.rndLevel || 80) * 0.15), 40, 99);
+        }
+      });
+    }
 
     world._v200 = true;
     world.version = VERSION;
@@ -14560,11 +14646,13 @@
       const rp = c.regionalPolitics;
       rp.governorId = c.governorId;
       rp.governorName = gov ? gov.name : 'ว่าง';
-      const tierBonus = c.tier === 1 ? 26 : c.tier === 2 ? 16 : 6;
-      const govSkill = gov ? ((gov.politicalPower || 65) * 0.35 + (gov.charisma || 65) * 0.3 + (gov.competence || 65) * 0.2) : 40;
-      rp.nationalSteppingStoneScore = clamp(Math.round(tierBonus + govSkill * 0.55 + (rp.regionalParliament?.localSupportPct || 65) * 0.25), 15, 99);
-      rp.isNationalContender = rp.nationalSteppingStoneScore >= 72 && c.tier <= 2;
-      if (gov) {
+      if (rp.nationalSteppingStoneScore === undefined || rp.nationalSteppingStoneScore === 0) {
+        const tierBonus = c.tier === 1 ? 26 : c.tier === 2 ? 16 : 6;
+        const govSkill = gov ? ((gov.politicalPower || 65) * 0.35 + (gov.charisma || 65) * 0.3 + (gov.competence || 65) * 0.2) : 40;
+        rp.nationalSteppingStoneScore = clamp(Math.round(tierBonus + govSkill * 0.55 + (rp.regionalParliament?.localSupportPct || 65) * 0.25), 15, 99);
+        rp.isNationalContender = rp.nationalSteppingStoneScore >= 72 && c.tier <= 2;
+      }
+      if (gov && gov.nationalSteppingStoneScore === undefined) {
         gov.isMetropolitanGovernor = c.tier <= 2;
         gov.nationalSteppingStoneScore = rp.nationalSteppingStoneScore;
       }
@@ -15317,7 +15405,7 @@
       } else {
         const cur = world.alliances[idx];
         const cleanedMembers = (cur.members || []).filter((m) => m !== 'EU' && world.states[m]);
-        if (!cur.playerEdited) {
+        if (!cur.playerEdited && !world._v210) {
           ca.members.forEach((m) => { if (!cleanedMembers.includes(m)) cleanedMembers.push(m); });
         }
         Object.assign(cur, {
@@ -15355,7 +15443,10 @@
     });
 
     Object.keys(world.states).forEach((stId) => {
-      evaluateStateAllianceCalculusV210(world, stId);
+      const stObj = world.states[stId];
+      if (!world._v210 || !stObj.allianceEvaluation || (world.alliances || []).some((al) => al.members?.includes(stId) && !al.memberStatesData?.[stId])) {
+        evaluateStateAllianceCalculusV210(world, stId);
+      }
     });
   }
 
@@ -32266,11 +32357,14 @@
         const oppSeats = totalSeats - govSeats;
 
         w._inSyncLegacyParliamentV260 = true;
-        st.parliament._rawCoalitionSeatsV260 = govSeats;
-        st.parliament._rawOppositionSeatsV260 = oppSeats;
-        st.parliament.coalitionSeats = govSeats;
-        st.parliament.oppositionSeats = oppSeats;
-        w._inSyncLegacyParliamentV260 = false;
+        try {
+          st.parliament._rawCoalitionSeatsV260 = govSeats;
+          st.parliament._rawOppositionSeatsV260 = oppSeats;
+          st.parliament.coalitionSeats = govSeats;
+          st.parliament.oppositionSeats = oppSeats;
+        } finally {
+          w._inSyncLegacyParliamentV260 = false;
+        }
         return;
       }
     }
@@ -42088,9 +42182,44 @@
     }
   }
 
+  function ensureWorldSystemsV271(world) {
+    if (!world || typeof world !== 'object') return world;
+    if (world.aiSandbox === undefined) world.aiSandbox = true;
+    world.autonomousSandbox = !!world.aiSandbox;
+    world._v271 = true;
+    world.version = VERSION;
+    return world;
+  }
+
+  const _origCreateInitialWorldV271 = createInitialWorld;
+  createInitialWorld = function (seed = 202611717) {
+    const world = _origCreateInitialWorldV271(seed);
+    return ensureWorldSystemsV271(world);
+  };
+
+  const _origMigrateWorldV271 = migrateWorld;
+  migrateWorld = function (world) {
+    if (!world || typeof world !== 'object') return world;
+    sanitizeWorldSchema(world);
+    rebindWorldAliases(world);
+    if (!world.dynasties || Object.keys(world.dynasties).length === 0) {
+      if (typeof ensureDynastyTracking === 'function') ensureDynastyTracking(world);
+    }
+    _origMigrateWorldV271(world);
+    ensureWorldSystemsV271(world);
+    rebindWorldAliases(world);
+    validateAndHealWorld(world);
+    return world;
+  };
+
   const _origStepDayV271 = stepDay;
   stepDay = function (world, rngInstance = null) {
-    if (world) world.autonomousSandbox = true;
+    if (!world || !world.states) return world;
+    if (!world._v271 || !world._v270 || !world._v260 || !world._v160) {
+      migrateWorld(world);
+    }
+    if (world.aiSandbox === undefined) world.aiSandbox = true;
+    world.autonomousSandbox = !!world.aiSandbox;
     _origStepDayV271(world, rngInstance);
     const rng = new SeededRNG(((world.seed || 2026) + (world.tick || 1) * 193877) >>> 0);
     runAutonomousFullAgencyCycleV271(world, rng);
@@ -43357,7 +43486,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
         const path = new Path2D();
         poly.forEach((v, k) => (k ? path.lineTo(v.x, v.y) : path.moveTo(v.x, v.y)));
         path.closePath();
-        return { c: it.c, idx: i, poly, path };
+        return { c: it.c, cityId: it.c.id, idx: i, poly, path };
       });
       const prov = new Path2D();
       cells.forEach((cell) => {
@@ -43449,7 +43578,11 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
   function updateOwnership() {
     const terr = buildTerritory();
     let sig = uiState.mapColorMode + '|';
-    Object.keys(terr).forEach((g) => terr[g].cells.forEach((cell) => { sig += cityBaseColor(cell.c) + (cell.c.isOccupied ? cell.c.originalOwnerId : '') + cell.c.stateId + ','; }));
+    Object.keys(terr).forEach((g) => terr[g].cells.forEach((cell) => {
+      const c = (cell.cityId && world.cities[cell.cityId]) || cell.c;
+      if (!c) return;
+      sig += cityBaseColor(c) + (c.isOccupied ? c.originalOwnerId : '') + c.stateId + ',';
+    }));
     if (sig === MS.ownSig) return false;
     MS.ownSig = sig;
     Object.keys(terr).forEach((g) => {
@@ -43457,20 +43590,25 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
       const fills = {};
       T.hatch = [];
       T.cells.forEach((cell) => {
-        const col = mixHex(cityBaseColor(cell.c), LAND_DARK, 0.4);
+        const c = (cell.cityId && world.cities[cell.cityId]) || cell.c;
+        if (!c) return;
+        const col = mixHex(cityBaseColor(c), LAND_DARK, 0.4);
         if (!fills[col]) fills[col] = new Path2D();
         fills[col].addPath(cell.path);
-        if (cell.c.isOccupied && cell.c.originalOwnerId !== cell.c.stateId) T.hatch.push({ path: cell.path, color: stateColor(cell.c.originalOwnerId) });
+        if (c.isOccupied && c.originalOwnerId !== c.stateId) T.hatch.push({ path: cell.path, color: stateColor(c.originalOwnerId) });
       });
       T.fills = fills;
       const fr = new Path2D();
       T.cells.forEach((cell) => {
+        const c = (cell.cityId && world.cities[cell.cityId]) || cell.c;
+        if (!c) return;
         const n = cell.poly.length;
         for (let k = 0; k < n; k++) {
           const a = cell.poly[k];
           if (a.lab < 0) continue;
           const other = T.cells[a.lab];
-          if (!other || other.c.stateId === cell.c.stateId) continue;
+          const otherC = other ? ((other.cityId && world.cities[other.cityId]) || other.c) : null;
+          if (!otherC || otherC.stateId === c.stateId) continue;
           const b = cell.poly[(k + 1) % n];
           fr.moveTo(a.x, a.y); fr.lineTo(b.x, b.y);
         }
@@ -44259,7 +44397,13 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
     let owner = null;
     if (country && country.g && MS.terr && MS.terr[country.g]) {
       let bestD = Infinity;
-      MS.terr[country.g].cells.forEach((cell) => { const p = cityDisp(cell.c); const d = Math.hypot(p[0] - wp.x, p[1] - wp.y); if (d < bestD) { bestD = d; owner = cell.c; } });
+      MS.terr[country.g].cells.forEach((cell) => {
+        const c = (cell.cityId && world.cities[cell.cityId]) || cell.c;
+        if (!c) return;
+        const p = cityDisp(c);
+        const d = Math.hypot(p[0] - wp.x, p[1] - wp.y);
+        if (d < bestD) { bestD = d; owner = c; }
+      });
     }
     uiState.mapPoint = { dx: wp.x, dy: wp.y, countryIso: country ? country.iso : null, countryName: country ? country.name : null, ownerStateId: owner ? owner.stateId : null, nearCityId: owner ? owner.id : null, sea: country ? null : seaNameAtDisp(wp.x, wp.y), land: !!country };
     uiState.selectedMapEntityType = 'point';
@@ -55237,47 +55381,173 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
       });
     }
 
-    document.getElementById('btnSaveWorldJson')?.addEventListener('click', () => {
+    function resetMapCachesOnWorldLoad() {
+      MS.terr = null;
+      MS.terrSig = '';
+      MS.ownSig = '';
+      MS.baseKey = '';
+      MS.baseInfo = null;
+      MS.cityPos = {};
+      MS.hits = [];
+      MS.pulses = [];
+      uiState.mapPoint = null;
+      uiState.mapNearby = [];
+    }
+
+    function idbPutSave(key, val) {
+      return new Promise((resolve) => {
+        try {
+          if (typeof indexedDB === 'undefined') { resolve(false); return; }
+          const req = indexedDB.open('World2026_SaveDB', 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('slots')) db.createObjectStore('slots');
+          };
+          req.onsuccess = () => {
+            try {
+              const db = req.result;
+              const tx = db.transaction('slots', 'readwrite');
+              tx.objectStore('slots').put(val, key);
+              tx.oncomplete = () => { db.close(); resolve(true); };
+              tx.onerror = () => { db.close(); resolve(false); };
+            } catch (e) { resolve(false); }
+          };
+          req.onerror = () => resolve(false);
+        } catch (e) { resolve(false); }
+      });
+    }
+
+    function idbGetSave(key) {
+      return new Promise((resolve) => {
+        try {
+          if (typeof indexedDB === 'undefined') { resolve(null); return; }
+          const req = indexedDB.open('World2026_SaveDB', 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('slots')) db.createObjectStore('slots');
+          };
+          req.onsuccess = () => {
+            try {
+              const db = req.result;
+              const tx = db.transaction('slots', 'readonly');
+              const getReq = tx.objectStore('slots').get(key);
+              getReq.onsuccess = () => { db.close(); resolve(getReq.result || null); };
+              getReq.onerror = () => { db.close(); resolve(null); };
+            } catch (e) { resolve(null); }
+          };
+          req.onerror = () => resolve(null);
+        } catch (e) { resolve(null); }
+      });
+    }
+
+    function applyLoadedWorldJson(rawText, sourceLabel = 'Save') {
+      const candidate = JSON.parse(rawText);
+      if (!candidate || typeof candidate !== 'object' || !candidate.states || typeof candidate.states !== 'object' || Object.keys(candidate.states).length === 0 || !candidate.cities || !candidate.npcs) {
+        throw new Error('โครงสร้างไฟล์บันทึกไม่ถูกต้อง (missing states/cities/npcs)');
+      }
+      Engine.migrateWorld(candidate);
+      world = candidate;
+      resetMapCachesOnWorldLoad();
+      if (uiState.dossierStateId && !world.states[uiState.dossierStateId]) {
+        uiState.dossierStateId = Object.keys(world.states)[0] || null;
+      }
+      if (uiState.dossierCityId && !world.cities[uiState.dossierCityId]) {
+        uiState.dossierCityId = Object.keys(world.cities)[0] || null;
+      }
+      if (uiState.selectedEditStateId && !world.states[uiState.selectedEditStateId]) {
+        uiState.selectedEditStateId = Object.keys(world.states)[0] || null;
+      }
+      if (uiState.selectedEditCityId && !world.cities[uiState.selectedEditCityId]) {
+        uiState.selectedEditCityId = Object.keys(world.cities)[0] || null;
+      }
+      if (uiState.selectedEditCampId && !world.camps[uiState.selectedEditCampId]) {
+        uiState.selectedEditCampId = Object.keys(world.camps || {})[0] || null;
+      }
+      if (uiState.selectedEditNpcId && !world.npcs[uiState.selectedEditNpcId]) {
+        uiState.selectedEditNpcId = Object.keys(world.npcs)[0] || null;
+      }
+      uiState.selectedMapEntityType = null;
+      uiState.selectedMapEntityId = null;
+      uiState.currentEntityUri = 'world:WORLD';
+      uiState.navHistory = [];
+      uiState.entityHistoryStack = [];
+      if (simInterval) {
+        clearInterval(simInterval);
+        simInterval = null;
+      }
+      startSimulationLoop();
+      document.getElementById('topSysDropdown')?.classList.add('hidden');
+      renderAll();
+      showToast(`📂 โหลดข้อมูลโลก (${sourceLabel}) วันที่ ${world.dateString} สำเร็จ!`);
+    }
+
+    document.getElementById('btnSaveWorldJson')?.addEventListener('click', async () => {
       const json = Engine.serializeWorldForSave(world);
-      let slotSaved = false;
+      const idbOk = await idbPutSave('latest', json);
+      let lsOk = false;
       let slotErr = null;
-      try {
-        localStorage.setItem('WORLD2026_V1_17_17_SAVE', json);
-        slotSaved = true;
-      } catch (err) {
-        slotErr = err;
-        console.warn('[World2026UI] localStorage save failed:', err);
+      if (!idbOk && json.length < 4 * 1024 * 1024) {
+        try {
+          localStorage.setItem('WORLD2026_V1_17_17_SAVE', json);
+          lsOk = true;
+        } catch (err) {
+          slotErr = err;
+          console.warn('[World2026UI] localStorage save failed:', err);
+        }
       }
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
+      a.style.display = 'none';
       a.href = url;
       a.download = `World2026_v${String(Engine.VERSION || '2.7.2').replace(/\./g, '_')}_Save_${world.dateString}.json`;
+      document.body.appendChild(a);
       a.click();
+      a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
       const kb = (json.length / 1024).toFixed(1);
-      if (slotSaved) {
-        showToast(`💾 บันทึกไฟล์ Save (${kb} KB) ลงเบราว์เซอร์และดาวน์โหลดแล้ว`);
+      if (idbOk || lsOk) {
+        showToast(`💾 บันทึกไฟล์ Save (${kb} KB) ลง ${idbOk ? 'IndexedDB' : 'เบราว์เซอร์'} และดาวน์โหลด .json แล้ว`);
       } else {
-        const reason = slotErr?.name === 'QuotaExceededError' ? 'พื้นที่ localStorage เต็ม (เกิน 5MB)' : (slotErr?.message || 'Storage Error');
+        const reason = slotErr?.name === 'QuotaExceededError' ? 'พื้นที่เบราว์เซอร์เต็ม' : (slotErr?.message || 'Storage Unavailable');
         showToast(`⚠️ บันทึกในเบราว์เซอร์ไม่สำเร็จ (${reason}) — ดาวน์โหลดไฟล์ .json (${kb} KB) สำรองให้แล้ว`);
       }
     });
 
-    document.getElementById('btnLoadWorldSlot')?.addEventListener('click', () => {
+    document.getElementById('btnLoadWorldSlot')?.addEventListener('click', async () => {
       try {
-        const raw = localStorage.getItem('WORLD2026_V1_17_17_SAVE');
+        let raw = await idbGetSave('latest');
+        let src = 'IndexedDB';
         if (!raw) {
-          showToast('⚠️ ยังไม่มีข้อมูล Save ในเบราว์เซอร์');
+          raw = localStorage.getItem('WORLD2026_V1_17_17_SAVE');
+          src = 'localStorage';
+        }
+        if (!raw) {
+          showToast('⚠️ ยังไม่มีข้อมูล Save ในเบราว์เซอร์ (ใช้ปุ่ม 📥 Import .json เพื่อโหลดจากไฟล์)');
           return;
         }
-        world = JSON.parse(raw);
-        Engine.migrateWorld(world);
-        renderAll();
-        showToast(`📂 โหลดข้อมูลโลกวันที่ ${world.dateString} สำเร็จ!`);
+        applyLoadedWorldJson(raw, src);
       } catch (err) {
         console.error('[World2026UI] Load save failed:', err);
         showToast(`⚠️ ไม่สามารถอ่านข้อมูล Save ได้: ${err?.message || 'JSON Error'}`);
+      }
+    });
+
+    const inpImport = document.getElementById('inpImportWorldJson');
+    document.getElementById('btnImportWorldJson')?.addEventListener('click', () => {
+      inpImport?.click();
+    });
+    inpImport?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const raw = await file.text();
+        applyLoadedWorldJson(raw, file.name);
+      } catch (err) {
+        console.error('[World2026UI] Import JSON failed:', err);
+        showToast(`⚠️ นำเข้าไฟล์ .json ไม่สำเร็จ: ${err?.message || 'Invalid JSON'}`);
+      } finally {
+        e.target.value = '';
       }
     });
 
