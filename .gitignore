@@ -1,0 +1,11 @@
+# Termux Agent Runner artifacts (never commit)
+.agent_cmd
+.agent_out
+.agent_status
+agent_runner.sh
+runner.log
+
+# OS / dependencies / temp
+.DS_Store
+node_modules/
+*.tmp
