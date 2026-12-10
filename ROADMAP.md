@@ -1,3 +1,8 @@
+# WORLD 2026 — ROADMAP UPDATE (v2.7.2 Completed)
+
+- **[COMPLETED] v2.7.2 — Phase 1: Stop-the-Bleeding Hotfix (`PR-101..PR-106`)**
+  - Eliminated UI/engine crashes, read-path mutations, stored XSS, silent catches, Edit Hub validation gaps, diplomacy/succession split-brain, Save/Load NPC/state loss, and `migrateWorld` clobbering; added IndexedDB + `.json` Import and Map Voronoi cache reset.
+
 # WORLD 2026 — ROADMAP UPDATE (v2.7.1 Completed)
 
 - **[COMPLETED] v2.7.1 — Pure Observer & Edit-Only Sandbox + Full Autonomous AI Agency Wiring**

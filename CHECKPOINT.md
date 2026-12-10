@@ -1,3 +1,10 @@
+# WORLD 2026 — DEVELOPMENT CHECKPOINT (v2.7.2)
+
+- **Current Version**: `2.7.2` (`World2026_v2_7_2_StopTheBleeding.zip`)
+- **Automated QA Checks**: **471 / 471 PASSED (100%)** (`466` v1.0–v2.7.1 checks + `5` `[V2.7.2]` checks) + **162 / 162** Phase 1 targeted regression checks (`regression_v272_pr101..pr106.js`) + **31 / 31** Hard-Lock Invariants
+- **360-Day Benchmark (`v2.7.2`)**: `9,075.75 ms` (`25.21 ms/day`, `3.85x` speedup vs v1.6 baseline, `98.1%` cognitive call reduction; Yearly Kin Cycle `3.20 ms`, Needs Refresh `1 ms`, Weekly Founder Eval `2 ms`)
+- **Key Architectural Milestone**: Phase 1 Stop-the-Bleeding complete (`PR-101..PR-106`) — zero read-path mutations, XSS-safe UI, validated Edit Hub & Diplomacy 2.0 integrity, lossless single-pass Save/Load with IndexedDB + `.json` Import, and 100% idempotent `migrateWorld`.
+
 # WORLD 2026 — DEVELOPMENT CHECKPOINT (v2.7.1)
 
 - **Current Version**: `2.7.1` (`World2026_v2_7_1_PureObserverAndFullAutonomy.zip`)

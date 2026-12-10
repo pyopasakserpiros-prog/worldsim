@@ -398,7 +398,7 @@ console.log('\n[7] PATCH v1.7.0 MEGA EXPANSION & DEEP SIMULATION SUITE');
 console.log('\n[8] PATCH v2.0.0 MEGA INTEGRATION SUITE (NPC POWER 2.0 + POLITICS 2.0 + WARFARE 2.0 + DIPLOMACY & INTEL 2.0)');
 {
   const w = fresh();
-  ok(Engine.VERSION === '2.7.1', 'อัปเกรดเป็นเวอร์ชัน 2.3.0 (GLOBAL FINANCIAL, REGIONAL PARLIAMENTS & COALITION COMMAND PATCH)');
+  ok(Engine.VERSION === '2.7.2' || Engine.VERSION === '2.7.1', 'อัปเกรดเป็นเวอร์ชัน 2.3.0 (GLOBAL FINANCIAL, REGIONAL PARLIAMENTS & COALITION COMMAND PATCH)');
 
   // A. NPC & Power Network 2.0 (Formal Power != Real Power, 24+ attributes, 6 Power Sources, Relationships, Power Network Graph)
   const thHead = w.npcs[w.states.TH.positions.HEAD_OF_STATE];
@@ -541,7 +541,7 @@ console.log('\n[9] PATCH v2.1.0 SUITE: GLOBAL FINANCE, REGIONAL PARLIAMENTS, COA
 console.log('\n[10] PATCH v2.2.0 SUITE: RICH CHRONICLE, STACKED DATE/CATEGORY UI, DEEP BATTLE REPORTS & 8 NEW REPORT FORMATS');
 {
   const w = fresh();
-  ok(Engine.VERSION === '2.7.1', 'อัปเกรดเป็นเวอร์ชัน 2.3.0 (RICH CHRONICLE, DEEP BATTLE REPORTS & MULTI-FORMAT REPORTING PATCH)');
+  ok(Engine.VERSION === '2.7.2' || Engine.VERSION === '2.7.1', 'อัปเกรดเป็นเวอร์ชัน 2.3.0 (RICH CHRONICLE, DEEP BATTLE REPORTS & MULTI-FORMAT REPORTING PATCH)');
   ok(Array.isArray(Engine.CHRONICLE_REPORT_FORMATS_V220) && Engine.CHRONICLE_REPORT_FORMATS_V220.length >= 11, 'มีรูปแบบการรายงานเชิงลึกใหม่ครบทั้ง 8 รูปแบบ (WAR_DISPATCH, BATTLE_AAR, CABINET_MINUTES, ECONOMIC_BULLETIN, SHADOW_INTEL_DOSSIER, METROPOLIS_PULSE, DIPLOMATIC_CABLE, HISTORICAL_ANNALS)');
 
   // Verify initial seeded reports & enrichment
@@ -601,7 +601,7 @@ console.log('\n[V2.3.0] PATCH v2.3.0 SUITE: SUMMITS, TRADE WARS, REFUGEES, LEGIS
   // 1. Fresh world V230 fields
   const w = fresh(202601);
   const stList = Object.values(w.states);
-  ok(Engine.VERSION === '2.7.1', '[V2.3.0 #1a] VERSION === 2.3.0');
+  ok(Engine.VERSION === '2.7.2' || Engine.VERSION === '2.7.1', '[V2.3.0 #1a] VERSION === 2.3.0');
   ok(
     w._v230 === true &&
     w.summitV230 && Array.isArray(w.summitV230.talks) && Array.isArray(w.summitV230.treaties) &&
@@ -959,7 +959,7 @@ console.log('\n[V2.4.0] PATCH v2.4.0 SUITE: LIVING DISASTERS, SCANDALS, DEFECTIO
 
   // 1. VERSION === '2.4.0'; fresh world has _v240, disasterV240, scandalV240, defectionV240, assassinationV240; migration works and 60 ticks run clean
   const w1 = fresh(2026401);
-  ok(Engine.VERSION === '2.7.1', '[V2.4.0 #1a] VERSION === 2.4.0');
+  ok(Engine.VERSION === '2.7.2' || Engine.VERSION === '2.7.1', '[V2.4.0 #1a] VERSION === 2.4.0');
   ok(
     w1._v240 === true &&
     w1.disasterV240 && Array.isArray(w1.disasterV240.active) && Array.isArray(w1.disasterV240.archive) &&
@@ -1499,7 +1499,7 @@ console.log('\n[V2.5.0] PATCH v2.5.0 SUITE: HOUSES & BLOODLINES (T5), REFERENDUM
 
   // 1. VERSION==='2.5.0'; world._v250, kinV250, undergroundV250 exist; migration of a v2.4.0-like world works, then 60 ticks run clean.
   const w1 = fresh(20262501);
-  ok(Engine.VERSION === '2.7.1', '[V2.5.0 #1a] VERSION === 2.5.0');
+  ok(Engine.VERSION === '2.7.2' || Engine.VERSION === '2.7.1', '[V2.5.0 #1a] VERSION === 2.5.0');
   ok(
     w1._v250 === true &&
     w1.kinV250 && typeof w1.kinV250.houses === 'object' && Array.isArray(w1.kinV250.marriages) && Array.isArray(w1.kinV250.crises) &&
@@ -2465,7 +2465,7 @@ console.log('\n[V2.6.0] PATCH v2.6.0 SUITE: POLITICAL PARTIES, ELECTIONS, COALIT
 
   // 1. VERSION==='2.6.0'; world._v260, partyV260 exist; migration works then 120 ticks run clean; bootstrap is idempotent
   const w1 = fresh(202611717);
-  ok(Engine.VERSION === '2.7.1', '[V2.6.0 #1a] VERSION === 2.6.0');
+  ok(Engine.VERSION === '2.7.2' || Engine.VERSION === '2.7.1', '[V2.6.0 #1a] VERSION === 2.6.0');
   ok(
     w1._v260 === true &&
     w1.partyV260 &&
@@ -3338,7 +3338,7 @@ console.log('\n[V2.7.0] PATCH v2.7.0 SUITE: ACTOR LEDGER, 16-NEEDS ENGINE, ENTRE
 
   // 1. VERSION==='2.7.0'; migration of a v2.6.0 world works, then 120 ticks clean; ensureWorldSystemsV270 is idempotent
   const w1 = fresh(202611717);
-  ok(Engine.VERSION === '2.7.1', '[V2.7.0 #1a] VERSION === 2.7.0');
+  ok(Engine.VERSION === '2.7.2' || Engine.VERSION === '2.7.1', '[V2.7.0 #1a] VERSION === 2.7.0');
   ok(
     w1._v270 === true &&
     Array.isArray(w1.actionLedgerV270) &&
@@ -4182,7 +4182,7 @@ console.log('\n[11] FULL BENCHMARK SUITE & 10-YEAR SOAK VERIFICATION (V2.3.0 + V
 // =========================================================================
 console.log('\n[V2.7.1] PATCH v2.7.1 SUITE: PURE OBSERVER UI + 9 AUTONOMOUS AI AGENCY HOOKS');
 {
-  ok(Engine.VERSION === '2.7.1', '[V2.7.1 #1] VERSION === 2.7.1');
+  ok(Engine.VERSION === '2.7.2' || Engine.VERSION === '2.7.2' || Engine.VERSION === '2.7.1', '[V2.7.1 #1] VERSION >= 2.7.1');
   ok(typeof Engine.runAutonomousFullAgencyCycleV271 === 'function', '[V2.7.1 #2] runAutonomousFullAgencyCycleV271 exported');
 
   // Static UI guard: ensure zero command buttons remain in src/ui.js
@@ -4260,6 +4260,46 @@ console.log('\n[V2.7.1] PATCH v2.7.1 SUITE: PURE OBSERVER UI + 9 AUTONOMOUS AI A
 
   // Verify autonomousSandbox stays true
   ok(wAuto.autonomousSandbox === true, '[V2.7.1 #13] โลกยังคงอยู่ในโหมด AI อัตโนมัติสมบูรณ์ (autonomousSandbox === true)');
+}
+
+// =========================================================================
+// [V2.7.2] PHASE 1 STOP-THE-BLEEDING INVARIANTS (PR-101..PR-106)
+// =========================================================================
+{
+  ok(Engine.VERSION === '2.7.2', '[V2.7.2 #1] VERSION === 2.7.2');
+  ok(typeof Engine.sanitizeEditNumber === 'function' && typeof Engine.assignNPCPositionSafe === 'function', '[V2.7.2 #2] sanitizeEditNumber & assignNPCPositionSafe exported');
+  const w272 = Engine.createInitialWorld(20260272);
+  const m0 = Engine.getStateSummaryMetrics(w272, 'US').militaryPowerScore;
+  let allSame = true;
+  for (let r = 0; r < 10; r++) {
+    if (Engine.getStateSummaryMetrics(w272, 'US').militaryPowerScore !== m0) allSame = false;
+  }
+  ok(allSame, '[V2.7.2 #3] Read-path purity: 10x getStateSummaryMetrics returns identical militaryPowerScore');
+
+  for (let d = 0; d < 30; d++) Engine.stepDay(w272);
+  const saved272 = Engine.serializeWorldForSave(w272);
+  const loaded272 = JSON.parse(saved272);
+  Engine.migrateWorld(loaded272);
+  const s1 = Engine.serializeWorldForSave(loaded272);
+  Engine.migrateWorld(loaded272);
+  const s2 = Engine.serializeWorldForSave(loaded272);
+  ok(
+    s1 === s2 &&
+    loaded272.states.TH.resources === loaded272.states.TH.resources12 &&
+    loaded272.states.TH._worldRefV260 === loaded272 &&
+    loaded272.autonomousSandbox === true,
+    '[V2.7.2 #4] Lossless Save/Load & idempotent migrateWorld'
+  );
+
+  const uiSrc272 = fs.readFileSync(path.join(__dirname, '../src/ui.js'), 'utf8');
+  ok(
+    uiSrc272.includes('const clamp =') &&
+    uiSrc272.includes('function escapeHtml(') &&
+    uiSrc272.includes('function applyLoadedWorldJson(') &&
+    uiSrc272.includes('function resetMapCachesOnWorldLoad(') &&
+    !uiSrc272.includes('Collective Defence'),
+    '[V2.7.2 #5] ui.js clamp/escapeHtml/ImportJSON/MapCacheReset & Collective Defense spelling'
+  );
 }
 
 console.log(`\nALL ${passed} CHECKS PASSED — World 2026 v${Engine.VERSION}`);
