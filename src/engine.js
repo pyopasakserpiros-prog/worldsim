@@ -1605,6 +1605,18 @@
   // =========================================================================
   // 9. HELPER LOGGERS & MEMORY MANAGEMENT
   // =========================================================================
+  function recordSuppressedError(world, context, err) {
+    if (world && world.metrics) {
+      world.metrics.suppressedErrors = (world.metrics.suppressedErrors || 0) + 1;
+      if (!Array.isArray(world.metrics.lastErrors)) world.metrics.lastErrors = [];
+      world.metrics.lastErrors.unshift({ tick: world.tick || 0, context, message: String((err && err.message) || err) });
+      if (world.metrics.lastErrors.length > 10) world.metrics.lastErrors.length = 10;
+    }
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn(`[World2026Engine] ${context}:`, err && err.message ? err.message : err);
+    }
+  }
+
   function addChronicle(world, category, text, stateId = null, refs = {}) {
     if (!world || !Array.isArray(world.chronicle)) return null;
     world._chronSeq = (world._chronSeq || 0) + 1;
@@ -1622,7 +1634,9 @@
     if (typeof enrichChronicleEventV220 === 'function') {
       try {
         enrichChronicleEventV220(world, entry);
-      } catch (err) {}
+      } catch (err) {
+        recordSuppressedError(world, 'addChronicle.enrichChronicleEventV220', err);
+      }
     }
     world.chronicle.unshift(entry);
     if (world.chronicle.length > 480) {
@@ -4405,7 +4419,7 @@
     parl.oppositionSeats = 500 - parl.coalitionSeats;
 
     // Case 1: Low approval/stability or explicit No-Confidence check -> Vote of No Confidence!
-    if ((st.approval < 56 || st.stability < 56 || mode === 'no_confidence') && parl.oppositionSeats >= 235) {
+    if (!world._skipLegacyNoConfV260 && (st.approval < 56 || st.stability < 56 || mode === 'no_confidence') && parl.oppositionSeats >= 235) {
       const stateNpcs = Object.values(world.npcs)
         .filter((n) => n.alive && !n.retired && n.stateId === st.id && (!head || n.id !== head.id))
         .sort((a, b) => (b.knowledge.politics + b.personality.ambition) - (a.knowledge.politics + a.personality.ambition));
@@ -4420,7 +4434,7 @@
         st.stability = Math.min(86, st.stability + 10);
         parl.coalitionSeats = 285;
         parl.oppositionSeats = 215;
-        parl.lastBillPassed = `มติอภิปรายไม่ไว้วางใจ 통과 (${parl.oppositionSeats + 45}/500 เสียง) — แต่งตั้ง ${newPM.name} เป็นผู้นำคนใหม่`;
+        parl.lastBillPassed = `มติอภิปรายไม่ไว้วางใจ ผ่านมติ (${parl.oppositionSeats + 45}/500 เสียง) — แต่งตั้ง ${newPM.name} เป็นผู้นำคนใหม่`;
 
         const narrative = `🏛️⚖️ [มติรัฐสภาเปลี่ยนขั้วรัฐบาล!] รัฐสภาแห่ง ${st.name} ลงมติไม่ไว้วางใจ ${oldName} ด้วยคะแนนท่วมท้น และเลือก "${newPM.name}" (${newPM.faction || newPM.personality.archetypeLabel}) ขึ้นดำรงตำแหน่งผู้นำรัฐคนใหม่ตามวิถีรัฐธรรมนูญ ฟื้นฟูความเชื่อมั่นประชาชนเป็น ${st.approval}%!`;
         addChronicle(world, 'PARLIAMENT', narrative, st.id, { personId: newPM.id });
@@ -7973,7 +7987,7 @@
   const _origExecBattleV160 = executeTacticalBattle;
   executeTacticalBattle = function (world, war, frontIndex, rngInstance) {
     const b = _origExecBattleV160(world, war, frontIndex, rngInstance);
-    try { postBattleEffects(world, war, b); } catch (e) {}
+    try { postBattleEffects(world, war, b); } catch (e) { recordSuppressedError(world, 'executeTacticalBattle.postBattleEffects', e); }
     return b;
   };
 
@@ -15417,7 +15431,7 @@
       if (activeWar) {
         if (!ev.warId) ev.warId = activeWar.id;
         if ((!activeWar.battleIds || activeWar.battleIds.length === 0) && typeof ensureWarCampaignsAndBattles === 'function') {
-          try { ensureWarCampaignsAndBattles(world, activeWar); } catch (e) {}
+          try { ensureWarCampaignsAndBattles(world, activeWar); } catch (e) { recordSuppressedError(world, 'enrichChronicleEventV220.ensureWarCampaignsAndBattles', e); }
         }
         if (activeWar.battleIds && activeWar.battleIds.length > 0 && !ev.battleId && cat !== 'WAR') {
           ev.battleId = activeWar.battleIds[0];
@@ -35869,11 +35883,17 @@
     ensurePartiesV260(world);
     const st = world.states[stateId];
 
-    // Save pre-call head and leader state in case original 'no_confidence' retired the head prematurely
+    // Save pre-call head and leader state in case anything still retires head prematurely
     const preHeadId = st.positions?.HEAD_OF_STATE;
     const preHeadNpc = preHeadId ? world.npcs[preHeadId] : null;
-    const preHeadWasRetired = preHeadNpc ? !!preHeadNpc.retired : false;
-    const preChronLen = Array.isArray(world.chronicle) ? world.chronicle.length : 0;
+    const preHeadSnapshot = preHeadNpc ? {
+      retired: !!preHeadNpc.retired,
+      positionId: preHeadNpc.positionId,
+      positionTitle: preHeadNpc.positionTitle,
+      tier: preHeadNpc.tier,
+      authority: preHeadNpc.authority
+    } : null;
+    const preChronSeq = world._chronSeq || 0;
 
     if (mode === 'election') {
       if (st.parliament) st.parliament.sessionsHeld = (st.parliament.sessionsHeld || 1) + 1;
@@ -35889,13 +35909,49 @@
       return { ok: true, noConfidence: ncRes, narrative: ncRes.narrative || 'อภิปรายไม่ไว้วางใจเสร็จสิ้น' };
     }
 
-    // For mode === 'auto', call original for tax/infra bill effects, but revert any random head replacement and keep party seat allocation!
-    const res = _origHoldParliamentSessionV260(world, stateId, mode);
-    if (preHeadNpc && !preHeadWasRetired && preHeadNpc.retired && st.positions.HEAD_OF_STATE !== preHeadId) {
-      // Revert legacy fake no-confidence head replacement and run real party no-confidence instead
+    if (mode === 'auto') {
+      const supportRatio = Math.min(0.85, Math.max(0.30, ((st.approval || 60) * 0.55 + (st.stability || 60) * 0.45) / 100));
+      const oppSeatsEst = 500 - Math.round(500 * supportRatio);
+      if (((st.approval || 60) < 56 || (st.stability || 60) < 56) && oppSeatsEst >= 235) {
+        if (st.parliament) st.parliament.sessionsHeld = (st.parliament.sessionsHeld || 1) + 1;
+        const ncRes = runNoConfidenceV260(world, stateId, {});
+        syncLegacyPoliticsV260(world, stateId);
+        return { ok: true, noConfidence: ncRes, narrative: ncRes.narrative || 'อภิปรายไม่ไว้วางใจเสร็จสิ้น' };
+      }
+    }
+
+    // For mode === 'auto' normal bills, bypass legacy no-confidence and keep party seat allocation!
+    const prevSkipNoConf = world._skipLegacyNoConfV260;
+    world._skipLegacyNoConfV260 = true;
+    let res;
+    try {
+      res = _origHoldParliamentSessionV260(world, stateId, mode);
+    } finally {
+      world._skipLegacyNoConfV260 = prevSkipNoConf;
+    }
+
+    if (preHeadNpc && preHeadSnapshot && !preHeadSnapshot.retired && preHeadNpc.retired && st.positions.HEAD_OF_STATE !== preHeadId) {
+      const strayId = st.positions.HEAD_OF_STATE;
+      const strayNpc = strayId ? world.npcs[strayId] : null;
+      if (strayNpc && strayNpc.id !== preHeadId && strayNpc.positionId === 'HEAD_OF_STATE') {
+        strayNpc.positionId = 'SENIOR_OFFICIAL';
+        strayNpc.positionTitle = POSITION_MATRIX.SENIOR_OFFICIAL?.title || 'เจ้าหน้าที่อาวุโส';
+        strayNpc.tier = POSITION_MATRIX.SENIOR_OFFICIAL?.tier ?? strayNpc.tier;
+        strayNpc.authority = POSITION_MATRIX.SENIOR_OFFICIAL?.authority ?? strayNpc.authority;
+      }
       preHeadNpc.retired = false;
+      preHeadNpc.positionId = preHeadSnapshot.positionId;
+      preHeadNpc.positionTitle = preHeadSnapshot.positionTitle;
+      preHeadNpc.tier = preHeadSnapshot.tier;
+      preHeadNpc.authority = preHeadSnapshot.authority;
       st.positions.HEAD_OF_STATE = preHeadId;
-      if (world.chronicle.length > preChronLen) world.chronicle.shift();
+      if ((world._chronSeq || 0) > preChronSeq && Array.isArray(world.chronicle) && world.chronicle[0]?.category === 'PARLIAMENT') {
+        const fakeEv = world.chronicle.shift();
+        if (fakeEv && Array.isArray(world.actionLedgerV270)) {
+          const idxL = world.actionLedgerV270.findIndex((a) => a && a.chronicleId === fakeEv.id);
+          if (idxL !== -1) world.actionLedgerV270.splice(idxL, 1);
+        }
+      }
       runNoConfidenceV260(world, stateId, {});
     }
     syncLegacyPoliticsV260(world, stateId);
@@ -40890,7 +40946,7 @@
   const _origCreateInitialWorldV270 = createInitialWorld;
   const _seedSnapshotCacheV270 = new Map();
   let _v8ModV270 = null;
-  try { if (typeof require === 'function') _v8ModV270 = require('v8'); } catch (e) {}
+  try { if (typeof require === 'function') _v8ModV270 = require('v8'); } catch (e) { _v8ModV270 = null; /* Browser environment without Node v8 */ }
 
   createInitialWorld = function (seed = 202611717) {
     if (_v8ModV270 && _seedSnapshotCacheV270.has(seed)) {
@@ -40907,20 +40963,23 @@
     const world = _origCreateInitialWorldV270(seed);
     ensureWorldSystemsV270(world);
     if (_v8ModV270) {
+      const s1 = world._summaryCache, s2 = world._stateBuckets, s3 = world._powerCache, s4 = world._reportsCache;
       try {
         if (_seedSnapshotCacheV270.size >= 2) {
           for (const k of _seedSnapshotCacheV270.keys()) {
             if (k !== 202611717) { _seedSnapshotCacheV270.delete(k); break; }
           }
         }
-        const s1 = world._summaryCache, s2 = world._stateBuckets, s3 = world._powerCache, s4 = world._reportsCache;
         delete world._summaryCache; delete world._stateBuckets; delete world._powerCache; delete world._reportsCache;
         _seedSnapshotCacheV270.set(seed, _v8ModV270.serialize(world));
+      } catch (e) {
+        recordSuppressedError(world, 'createInitialWorld._seedSnapshotCacheV270', e);
+      } finally {
         if (s1) world._summaryCache = s1;
         if (s2) world._stateBuckets = s2;
         if (s3) world._powerCache = s3;
         if (s4) world._reportsCache = s4;
-      } catch (e) {}
+      }
     }
     return world;
   };

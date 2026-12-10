@@ -10,6 +10,16 @@
   };
   const MAIN_TABS = ['entity', 'map', 'states', 'cities', 'npcs', 'military', 'wars', 'alliances', 'finance', 'summit', 'legislation', 'shadow', 'kin', 'parties', 'needs', 'founders', 'nextgen', 'watchlist', 'observer', 'edit', 'logistics', 'chronicle', 'benchmark', 'world'];
 
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+  const escapeAttr = escapeHtml;
+
   const Engine = window.World2026Engine;
   let world = Engine.createInitialWorld(202611717);
   let simInterval = null;
@@ -92,9 +102,9 @@
       uiState.navHistory
         .map(
           (h) => `
-          <button data-hist-type="${h.type}" data-hist-id="${h.id}"
+          <button data-hist-type="${escapeAttr(h.type)}" data-hist-id="${escapeAttr(h.id)}"
             class="px-2 py-0.5 rounded bg-slate-800/90 hover:bg-sky-600/40 text-slate-200 hover:text-white text-[11px] border border-slate-700 transition whitespace-nowrap">
-            ${h.label}
+            ${escapeHtml(h.label)}
           </button>`
         )
         .join('');
@@ -2781,7 +2791,7 @@
                 .join('')}
             </select>
           </div>
-          <input id="inpCityWindowSearch" type="text" value="${uiState.dossierCitySearch}" placeholder="🔍 ค้นหาชื่อเมือง / ภูมิภาค..."
+          <input id="inpCityWindowSearch" type="text" value="${escapeAttr(uiState.dossierCitySearch || '')}" placeholder="🔍 ค้นหาชื่อเมือง / ภูมิภาค..."
             class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white" />
 
           <div class="space-y-1.5 max-h-[520px] overflow-y-auto pt-1">
@@ -3056,7 +3066,7 @@
                 <option value="civilian" ${filterTr === 'civilian' ? 'selected' : ''}>สายบริหารราชการ/ผู้ว่าฯ</option>
                 <option value="business" ${filterTr === 'business' ? 'selected' : ''}>สายธุรกิจ/อุตสาหกรรม</option>
               </select>
-              <input id="inpNpcDirectorySearch" type="text" value="${uiState.dossierNpcSearch}" placeholder="พิมพ์ชื่อตัวละคร หรือตำแหน่ง..."
+              <input id="inpNpcDirectorySearch" type="text" value="${escapeAttr(uiState.dossierNpcSearch || '')}" placeholder="พิมพ์ชื่อตัวละคร หรือตำแหน่ง..."
                 class="bg-slate-900 border border-slate-700 rounded px-3 py-1 text-xs text-white w-56" />
             </div>
             <span class="text-xs text-slate-400">พบตัวละครที่ตรงเงื่อนไข <b class="text-white">${npcs.length}</b> คน</span>
@@ -3346,7 +3356,7 @@
             <h3 class="font-bold text-purple-300 border-b border-slate-800 pb-1.5">⚖️ กลุ่มการเมืองที่ทรงอิทธิพลที่สุด (Strongest Factions)</h3>
             ${pr.strongestFactions.map((f) => `<div class="flex justify-between items-center bg-slate-900 p-2 rounded border border-slate-800">
               <div>
-                ${entLink(`faction:${f.name}`, `<b>[${f.stateId}] ${f.name}</b>`)}
+                ${entLink(`faction:${f.name}`, `[${f.stateId}] ${f.name}`)}
                 <div class="text-[10px] text-slate-400">อุดมการณ์: ${f.ideology} • ทุน $${f.funding}B • มวลชนหนุน ${f.publicSupport}%</div>
               </div>
               <span class="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold">Power ${f.power}%</span>
@@ -3460,8 +3470,8 @@
                 ${entLink(`intelop:${op.id}`, `🕵️ ${op.label}`)}
                 <span class="px-2 py-0.5 rounded text-[10px] font-bold ${op.detected ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'}">${op.detected ? '🚨 ถูกเปิดโปง!' : '🕶️ ปกปิดสำเร็จ'}</span>
               </div>
-              <div class="text-slate-300">${entLink(`state:${op.sponsorStateId}`, op.sponsorStateId)} ➔ ${entLink(`state:${op.targetStateId}`, op.targetStateId)} • ${op.consequence}</div>
-              <div class="text-[10px] text-amber-300">🔍 Why: ${op.whyOutcome}</div>
+              <div class="text-slate-300">${entLink(`state:${op.sponsorStateId}`, op.sponsorStateId)} ➔ ${entLink(`state:${op.targetStateId}`, op.targetStateId)} • ${escapeHtml(op.consequence)}</div>
+              <div class="text-[10px] text-amber-300">🔍 Why: ${escapeHtml(op.whyOutcome)}</div>
             </div>`).join('')}
           </div>
           <div class="bg-slate-950 p-3.5 rounded-xl border border-sky-500/40 space-y-2">
@@ -3496,16 +3506,16 @@
             <div class="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800 pb-2">
               <h3 class="font-bold text-sky-300">🔍 Debug / Observer "Why?" Inspector (วิเคราะห์เหตุผลเบื้องหลัง AI)</h3>
               <div class="flex gap-1">
-                <input id="inpDebugUri" type="text" value="${uiState.debugInspectUri || 'state:TH'}" placeholder="เช่น state:TH, person:NPC_1, war:..." class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white w-44" />
+                <input id="inpDebugUri" type="text" value="${escapeAttr(uiState.debugInspectUri || 'state:TH')}" placeholder="เช่น state:TH, person:NPC_1, war:..." class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white w-44" />
                 <button id="btnRunDebugInspect" type="button" class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold">ตรวจสอบ</button>
               </div>
             </div>
             <div class="bg-slate-900 p-3 rounded-lg border border-slate-800 space-y-2">
-              <div class="font-bold text-white text-sm">${insp.title}</div>
+              <div class="font-bold text-white text-sm">${escapeHtml(insp.title)}</div>
               ${(insp.sections || []).map((sec) => `<div class="space-y-1">
-                <div class="text-amber-300 font-semibold">${sec.heading}</div>
+                <div class="text-amber-300 font-semibold">${escapeHtml(sec.heading)}</div>
                 <ul class="list-disc list-inside text-slate-300 space-y-0.5">
-                  ${(sec.items || []).map((it) => `<li>${it}</li>`).join('')}
+                  ${(sec.items || []).map((it) => `<li>${escapeHtml(it)}</li>`).join('')}
                 </ul>
               </div>`).join('')}
             </div>
@@ -3650,7 +3660,7 @@
                   ? 'bg-sky-600/30 border border-sky-500 text-white font-bold'
                   : 'bg-slate-800/60 hover:bg-slate-800 text-slate-300'
               }">
-                <span>${c.isCapital ? '★ ' : ''}${c.name} (${c.stateId})</span>
+                <span>${c.isCapital ? '★ ' : ''}${escapeHtml(c.name)} (${escapeHtml(c.stateId)})</span>
                 <span class="text-[11px] text-amber-300">เสบียง ${Engine.getTotalSupplyScore(c.supplies).toLocaleString()}</span>
               </button>`
             )
@@ -3660,8 +3670,8 @@
         <div class="lg:col-span-2 bg-slate-900/90 border border-slate-800 rounded-xl p-4 space-y-4">
           <div class="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800 pb-3">
             <div>
-              <h3 class="text-base font-bold text-white">แก้ไขเมือง: ${city.name} (${st.name})</h3>
-              <p class="text-xs text-slate-400">รหัส: ${city.id} • เมื่อกดบันทึก จะยังคงอยู่ที่หน้าของ ${city.name} ต่อทันที</p>
+              <h3 class="text-base font-bold text-white">แก้ไขเมือง: ${escapeHtml(city.name)} (${escapeHtml(st.name)})</h3>
+              <p class="text-xs text-slate-400">รหัส: ${escapeHtml(city.id)} • เมื่อกดบันทึก จะยังคงอยู่ที่หน้าของ ${escapeHtml(city.name)} ต่อทันที</p>
             </div>
             <div class="flex gap-2">
               <button data-open-city="${city.id}" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold">
@@ -4279,11 +4289,11 @@
               </div>
               <div>
                 <label class="text-[11px] text-slate-400 block">กลุ่มการเมือง (Faction)</label>
-                <input id="inpEditNpcFaction" type="text" value="${npc.faction || ''}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-amber-300" />
+                <input id="inpEditNpcFaction" type="text" value="${escapeAttr(npc.faction || '')}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-amber-300" />
               </div>
               <div>
                 <label class="text-[11px] text-slate-400 block">อุดมการณ์ (Ideology)</label>
-                <input id="inpEditNpcIdeology" type="text" value="${npc.politicalIdeology || npc.ideology || 'Pragmatist'}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-sky-300" />
+                <input id="inpEditNpcIdeology" type="text" value="${escapeAttr(npc.politicalIdeology || npc.ideology || 'Pragmatist')}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-sky-300" />
               </div>
               <div>
                 <label class="text-[11px] text-slate-400 block">อำนาจจริง (Real Power)</label>
@@ -4456,12 +4466,12 @@
               </div>
               <div>
                 <label class="text-[11px] text-slate-400 block">หลักนิยมทหาร (Doctrine)</label>
-                <input id="inpStDoctrine" type="text" value="${st.doctrineType || 'Combined Arms'}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-rose-300" />
+                <input id="inpStDoctrine" type="text" value="${escapeAttr(st.doctrineType || 'Combined Arms')}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-rose-300" />
               </div>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
               ${(st.factions || []).map((f, fIdx) => `<div class="bg-slate-950 p-2 rounded border border-slate-800 flex justify-between items-center">
-                <span class="truncate pr-2"><b>${f.name}</b> (${f.type})</span>
+                <span class="truncate pr-2"><b>${escapeHtml(f.name)}</b> (${escapeHtml(f.type)})</span>
                 <input data-edit-fac-idx="${fIdx}" type="number" value="${f.power ?? f.influence ?? 25}" class="w-16 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-amber-300 text-right font-bold" />
               </div>`).join('')}
             </div>
@@ -4935,7 +4945,7 @@
     const isCombat = !!(ev.isCombatReport || ev.battleId || /BATTLE|WAR|CARRIER_OPS|THEATER_COMMAND|WAR_DISPATCH|BATTLE_AAR/.test(ev.category));
     const badgesHtml = (ev.quickBadges && ev.quickBadges.length > 0)
       ? `<div class="flex flex-wrap gap-1.5 pt-0.5">
-          ${ev.quickBadges.map((b) => `<span class="px-2 py-0.5 rounded-md bg-slate-900/95 border border-slate-700/80 text-[10px] text-sky-300 font-semibold">${b}</span>`).join('')}
+          ${ev.quickBadges.map((b) => `<span class="px-2 py-0.5 rounded-md bg-slate-900/95 border border-slate-700/80 text-[10px] text-sky-300 font-semibold">${escapeHtml(b)}</span>`).join('')}
         </div>`
       : '';
 
@@ -4965,14 +4975,14 @@
         <div class="w-[82px] sm:w-[98px] shrink-0 flex flex-col items-start gap-1 pt-0.5 select-none">
           <span class="text-sky-400 font-mono text-[11px] font-bold leading-none tracking-tight">[${ev.date}]</span>
           <span class="px-1.5 py-0.5 rounded ${watchCatCls(ev.category)} text-[9px] sm:text-[10px] font-bold leading-tight break-all max-w-full">${ev.category}</span>
-          ${ev.subBadge ? `<span class="px-1.5 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700/80 text-[9px] leading-tight max-w-full truncate" title="${ev.categoryLabelTh || ''}">${ev.subBadge}</span>` : ''}
+          ${ev.subBadge ? `<span class="px-1.5 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700/80 text-[9px] leading-tight max-w-full truncate" title="${escapeAttr(ev.categoryLabelTh || '')}">${escapeHtml(ev.subBadge)}</span>` : ''}
         </div>
 
         <!-- Right Column: Wide Detailed Report Body + Metrics + Deep Reader Links -->
         <div class="flex-1 min-w-0 space-y-1.5">
           ${ev.headline ? `
-            <div class="font-bold text-amber-200 hover:text-amber-300 text-xs sm:text-[13px] leading-snug cursor-pointer transition" data-open-chron-report="${ev.id}">
-              ${ev.headline}
+            <div class="font-bold text-amber-200 hover:text-amber-300 text-xs sm:text-[13px] leading-snug cursor-pointer transition" data-open-chron-report="${escapeAttr(ev.id)}">
+              ${escapeHtml(ev.headline)}
             </div>
           ` : ''}
           <div class="text-slate-100 text-xs leading-relaxed break-words">
@@ -5022,7 +5032,7 @@
       const gId = Engine.classifyChronicleEventGroupV210 ? Engine.classifyChronicleEventGroupV210(e) : 'INTEL_WORLD';
       groupCounts[gId] = (groupCounts[gId] || 0) + 1;
     });
-    const chip = (attr, val, label, on) => `<button type="button" ${attr}="${val}" class="px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap border ${on ? 'bg-emerald-600 border-emerald-400 text-white font-bold' : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'}">${label}</button>`;
+    const chip = (attr, val, label, on) => `<button type="button" ${attr}="${escapeAttr(val)}" class="px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap border ${on ? 'bg-emerald-600 border-emerald-400 text-white font-bold' : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'}">${escapeHtml(label)}</button>`;
     const reportGroups = Engine.WATCHLIST_REPORT_GROUPS_V210 || [];
     return `
       <div class="bg-slate-900/95 border border-emerald-500/40 rounded-xl p-2.5 space-y-2.5">
@@ -5085,7 +5095,7 @@
           ${chip('data-watch-cat', 'ALL', 'ทุกหมวดย่อย', uiState.watchCat === 'ALL')}
           ${Object.keys(cats).sort().map((c) => chip('data-watch-cat', c, `${c} (${cats[c]})`, uiState.watchCat === c)).join('')}
         </div>
-        <input id="inpWatchSearch" type="text" value="${String(uiState.watchSearch || '').replace(/"/g, '&quot;')}" placeholder="🔎 ค้นหาในเหตุการณ์ (ข้อความ / วันที่ / หัวข้อรายงาน)..." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+        <input id="inpWatchSearch" type="text" value="${escapeAttr(uiState.watchSearch || '')}" placeholder="🔎 ค้นหาในเหตุการณ์ (ข้อความ / วันที่ / หัวข้อรายงาน)..." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
         <div class="relative">
           <button id="watchNewPill" type="button" class="hidden absolute z-10 left-1/2 -translate-x-1/2 top-1 px-3 py-1 rounded-full bg-sky-600 text-white text-[11px] font-bold shadow-lg"></button>
           <div id="watchChronList" class="rounded-xl border border-slate-800 bg-slate-950 px-2 overflow-y-auto" style="height:max(420px,calc(100dvh - 300px));overflow-y:auto;overflow-anchor:none;-webkit-overflow-scrolling:touch"></div>
@@ -5226,7 +5236,7 @@
               <div class="flex justify-between items-start">
                 <div>
                   <span class="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">👑 ติดตามรัฐ (State)</span>
-                  <h4 class="text-sm font-bold text-white mt-1">${s.flag || ''} ${s.name}</h4>
+                  <h4 class="text-sm font-bold text-white mt-1">${escapeHtml(s.flag || '')} ${escapeHtml(s.name)}</h4>
                 </div>
                 <button data-unpin-watch="${idx}" class="text-slate-400 hover:text-rose-400 text-xs">✕ เลิกติดตาม</button>
               </div>
@@ -5249,7 +5259,7 @@
               <div class="flex justify-between items-start">
                 <div>
                   <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">🏙️ ติดตามเมือง (City)</span>
-                  <h4 class="text-sm font-bold text-white mt-1">${c.name} (${st ? st.shortName : c.stateId})</h4>
+                  <h4 class="text-sm font-bold text-white mt-1">${escapeHtml(c.name)} (${escapeHtml(st ? st.shortName : c.stateId)})</h4>
                 </div>
                 <button data-unpin-watch="${idx}" class="text-slate-400 hover:text-rose-400 text-xs">✕ เลิกติดตาม</button>
               </div>
@@ -5269,14 +5279,14 @@
               <div class="flex justify-between items-start">
                 <div>
                   <span class="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[10px] font-bold">🧑 ติดตามบุคคล (Character)</span>
-                  <h4 class="text-sm font-bold text-white mt-1">${n.name} (${n.stateId})</h4>
-                  <div class="text-[11px] text-slate-400">${n.positionTitle}</div>
+                  <h4 class="text-sm font-bold text-white mt-1">${escapeHtml(n.name)} (${escapeHtml(n.stateId)})</h4>
+                  <div class="text-[11px] text-slate-400">${escapeHtml(n.positionTitle)}</div>
                 </div>
                 <button data-unpin-watch="${idx}" class="text-slate-400 hover:text-rose-400 text-xs">✕ เลิกติดตาม</button>
               </div>
               <div class="bg-slate-900 p-2 rounded border border-slate-800 text-[11px] space-y-1">
                 <div>IQ: <b>${n.intelligence}</b> • ทะเยอทะยาน: <b>${n.personality.ambition}</b> • พึงพอใจ: <b class="${n.satisfaction < 45 ? 'text-rose-400' : 'text-emerald-400'}">${n.satisfaction || 75}%</b></div>
-                <div class="text-amber-300 truncate">💭 ${n.humanThought || '-'}</div>
+                <div class="text-amber-300 truncate">💭 ${escapeHtml(n.humanThought || '-')}</div>
               </div>
               <button data-open-npc="${n.id}" class="w-full py-1.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-bold text-[11px]">เปิดแฟ้มประวัติบุคคล</button>
             </div>`;
@@ -5289,7 +5299,7 @@
               <div class="flex justify-between items-start">
                 <div>
                   <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold">⚓ ติดตามกองทัพ/กองเรือ</span>
-                  <h4 class="text-sm font-bold text-white mt-1">${u.name} (${u.stateId})</h4>
+                  <h4 class="text-sm font-bold text-white mt-1">${escapeHtml(u.name)} (${escapeHtml(u.stateId)})</h4>
                 </div>
                 <button data-unpin-watch="${idx}" class="text-slate-400 hover:text-rose-400 text-xs">✕ เลิกติดตาม</button>
               </div>
@@ -5366,7 +5376,7 @@
           <div class="flex flex-wrap items-center gap-1.5">
             <input id="inpWatchEntitySearch" type="text" placeholder="🔎 ค้นหา Entity ที่จะติดตาม..." class="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white w-44" />
             <select id="selTrackEntityQuickAdd" class="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white max-w-[210px]">
-              ${Engine.searchAllEntities(world, '', 60).map((it) => `<option value="${it.uri}">[${it.type}] ${it.title}</option>`).join('')}
+              ${Engine.searchAllEntities(world, '', 60).map((it) => `<option value="${escapeAttr(it.uri)}">[${escapeHtml(it.type)}] ${escapeHtml(it.title)}</option>`).join('')}
             </select>
             <button id="btnAddTrackEntityUriNow" type="button" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">+ ติดตาม</button>
           </div>
@@ -5437,7 +5447,7 @@
     document.getElementById('inpWatchEntitySearch')?.addEventListener('input', (e) => {
       const sel = document.getElementById('selTrackEntityQuickAdd');
       if (!sel) return;
-      sel.innerHTML = Engine.searchAllEntities(world, e.target.value.trim(), 60).map((it) => `<option value="${it.uri}">[${it.type}] ${it.title}</option>`).join('');
+      sel.innerHTML = Engine.searchAllEntities(world, e.target.value.trim(), 60).map((it) => `<option value="${escapeAttr(it.uri)}">[${escapeHtml(it.type)}] ${escapeHtml(it.title)}</option>`).join('');
     });
     document.getElementById('btnAddTrackEntityUriNow')?.addEventListener('click', () => {
       const uri = document.getElementById('selTrackEntityQuickAdd')?.value;
@@ -5843,30 +5853,31 @@
     if (!rawText) return '';
     const tokens = buildEntityTokenDictionary();
     const placeholders = [];
-    let working = String(rawText);
+    let working = String(rawText).replace(/\u0000/g, '');
 
     for (let i = 0; i < tokens.length; i++) {
       const tk = tokens[i];
       if (!tk.text || tk.text.length < 3) continue;
       const idx = working.indexOf(tk.text);
       if (idx !== -1) {
-        const ph = `__ENTLNK_${placeholders.length}__`;
+        const ph = `\u0000ENTLNK_${placeholders.length}\u0000`;
         placeholders.push(
-          `<button type="button" data-entity-link="${tk.uri}" class="text-sky-400 hover:text-amber-300 underline font-semibold transition">${tk.text}</button>`
+          `<button type="button" data-entity-link="${escapeAttr(tk.uri)}" class="text-sky-400 hover:text-amber-300 underline font-semibold transition">${escapeHtml(tk.text)}</button>`
         );
         working = working.split(tk.text).join(ph);
         if (placeholders.length >= 10) break;
       }
     }
 
+    working = escapeHtml(working);
     for (let j = 0; j < placeholders.length; j++) {
-      working = working.split(`__ENTLNK_${j}__`).join(placeholders[j]);
+      working = working.split(`\u0000ENTLNK_${j}\u0000`).join(placeholders[j]);
     }
     return working;
   }
 
   function entLink(uri, label, extraCls = 'text-sky-400 hover:text-amber-300 hover:underline font-bold') {
-    return `<button type="button" data-entity-link="${uri}" class="text-left transition ${extraCls}">${label}</button>`;
+    return `<button type="button" data-entity-link="${escapeAttr(uri)}" class="text-left transition ${extraCls}">${escapeHtml(label)}</button>`;
   }
 
   // =========================================================================
@@ -7671,8 +7682,8 @@
         <!-- Rule 14: Unmistakable Current Page Ownership Banner -->
         <div class="bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 border-y-2 border-sky-500/60 py-3 px-4 flex flex-wrap justify-between items-center gap-2">
           <div>
-            <div class="text-[11px] font-mono font-bold text-amber-400 uppercase tracking-wider">━━━━━ ${resolved.badge} • URI: [${resolved.uri}] ━━━━━</div>
-            <h2 class="text-xl font-bold text-white mt-0.5">${resolved.title}</h2>
+            <div class="text-[11px] font-mono font-bold text-amber-400 uppercase tracking-wider">━━━━━ ${escapeHtml(resolved.badge)} • URI: [${escapeHtml(resolved.uri)}] ━━━━━</div>
+            <h2 class="text-xl font-bold text-white mt-0.5">${escapeHtml(resolved.title)}</h2>
           </div>
           <span class="px-3 py-1 rounded-full bg-sky-500/20 border border-sky-500/40 text-sky-300 text-xs font-bold">
             📍 Current Dedicated Page
@@ -8557,7 +8568,7 @@
         <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-4 space-y-3 text-xs">
           <div class="flex flex-wrap justify-between items-center gap-2">
             <h3 class="text-sm font-bold text-white">📊 ตารางเปรียบเทียบธนาคารกลาง สกุลเงิน อัตราดอกเบี้ย ทุนสำรอง และหนี้สาธารณะทั่วโลก (${filteredStates.length} ประเทศ)</h3>
-            <input id="inpFinanceStateSearch" type="text" value="${uiState.financeSearch || ''}" placeholder="🔍 ค้นหาประเทศ / สกุลเงิน / ธนาคารกลาง..." class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white w-64" />
+            <input id="inpFinanceStateSearch" type="text" value="${escapeAttr(uiState.financeSearch || '')}" placeholder="🔍 ค้นหาประเทศ / สกุลเงิน / ธนาคารกลาง..." class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white w-64" />
           </div>
           <div class="overflow-x-auto max-h-[420px] overflow-y-auto">
             <table class="w-full text-left border-collapse">
@@ -9353,7 +9364,7 @@
               <h3 class="text-sm font-bold text-white">🌍 ตารางสภานิติบัญญัติ ระบอบการปกครอง การร่างกฎหมาย และนโยบายของทุกประเทศทั่วโลก (${filteredStates.length} ประเทศ)</h3>
               <p class="text-[11px] text-slate-400">คลิกที่ประเทศเพื่อเลือก หรือกดปุ่ม <b>"📖 เจาะลึก"</b> เพื่ออ่านแฟ้มวิเคราะห์ 3 มุมมองของกฎหมายและนโยบายในประเทศนั้น</p>
             </div>
-            <input id="inpLegislationGlobalSearch" type="text" value="${uiState.legislationSearch || ''}" placeholder="🔍 ค้นหาประเทศ / ระบอบ / ชื่อกฎหมาย..." class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white w-64" />
+            <input id="inpLegislationGlobalSearch" type="text" value="${escapeAttr(uiState.legislationSearch || '')}" placeholder="🔍 ค้นหาประเทศ / ระบอบ / ชื่อกฎหมาย..." class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white w-64" />
           </div>
           <div class="overflow-x-auto max-h-[460px] overflow-y-auto">
             <table class="w-full text-left border-collapse">
@@ -12513,17 +12524,29 @@
 
     document.getElementById('btnSaveWorldJson')?.addEventListener('click', () => {
       const json = Engine.serializeWorldForSave(world);
+      let slotSaved = false;
+      let slotErr = null;
       try {
         localStorage.setItem('WORLD2026_V1_17_17_SAVE', json);
-      } catch (err) {}
+        slotSaved = true;
+      } catch (err) {
+        slotErr = err;
+        console.warn('[World2026UI] localStorage save failed:', err);
+      }
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `World2026_v1_18_0_Save_${world.dateString}.json`;
+      a.download = `World2026_v${String(Engine.VERSION || '2.7.2').replace(/\./g, '_')}_Save_${world.dateString}.json`;
       a.click();
-      URL.revokeObjectURL(url);
-      showToast(`💾 บันทึกไฟล์ Save (${(json.length / 1024).toFixed(1)} KB) เรียบร้อยแล้ว`);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      const kb = (json.length / 1024).toFixed(1);
+      if (slotSaved) {
+        showToast(`💾 บันทึกไฟล์ Save (${kb} KB) ลงเบราว์เซอร์และดาวน์โหลดแล้ว`);
+      } else {
+        const reason = slotErr?.name === 'QuotaExceededError' ? 'พื้นที่ localStorage เต็ม (เกิน 5MB)' : (slotErr?.message || 'Storage Error');
+        showToast(`⚠️ บันทึกในเบราว์เซอร์ไม่สำเร็จ (${reason}) — ดาวน์โหลดไฟล์ .json (${kb} KB) สำรองให้แล้ว`);
+      }
     });
 
     document.getElementById('btnLoadWorldSlot')?.addEventListener('click', () => {
@@ -12538,7 +12561,8 @@
         renderAll();
         showToast(`📂 โหลดข้อมูลโลกวันที่ ${world.dateString} สำเร็จ!`);
       } catch (err) {
-        showToast('⚠️ ไม่สามารถอ่านข้อมูล Save ได้');
+        console.error('[World2026UI] Load save failed:', err);
+        showToast(`⚠️ ไม่สามารถอ่านข้อมูล Save ได้: ${err?.message || 'JSON Error'}`);
       }
     });
 

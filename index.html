@@ -2191,6 +2191,18 @@
   // =========================================================================
   // 9. HELPER LOGGERS & MEMORY MANAGEMENT
   // =========================================================================
+  function recordSuppressedError(world, context, err) {
+    if (world && world.metrics) {
+      world.metrics.suppressedErrors = (world.metrics.suppressedErrors || 0) + 1;
+      if (!Array.isArray(world.metrics.lastErrors)) world.metrics.lastErrors = [];
+      world.metrics.lastErrors.unshift({ tick: world.tick || 0, context, message: String((err && err.message) || err) });
+      if (world.metrics.lastErrors.length > 10) world.metrics.lastErrors.length = 10;
+    }
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn(`[World2026Engine] ${context}:`, err && err.message ? err.message : err);
+    }
+  }
+
   function addChronicle(world, category, text, stateId = null, refs = {}) {
     if (!world || !Array.isArray(world.chronicle)) return null;
     world._chronSeq = (world._chronSeq || 0) + 1;
@@ -2208,7 +2220,9 @@
     if (typeof enrichChronicleEventV220 === 'function') {
       try {
         enrichChronicleEventV220(world, entry);
-      } catch (err) {}
+      } catch (err) {
+        recordSuppressedError(world, 'addChronicle.enrichChronicleEventV220', err);
+      }
     }
     world.chronicle.unshift(entry);
     if (world.chronicle.length > 480) {
@@ -4954,9 +4968,9 @@
   getStateSummaryMetrics = function (world, stateId) {
     const res = _origGetStateSummaryMetricsV120(world, stateId);
     if (!res) return null;
-    ensureStateParliamentAndStrategicStatus(world, res.state);
-    if (res.state.nuclear && res.state.nuclear.warheads > 0) {
-      res.militaryPowerScore += Math.min(2500, res.state.nuclear.warheads * 8);
+    const warheads = res.state?.nuclear?.warheads || 0;
+    if (warheads > 0) {
+      return { ...res, militaryPowerScore: res.militaryPowerScore + Math.min(2500, warheads * 8) };
     }
     return res;
   };
@@ -4991,7 +5005,7 @@
     parl.oppositionSeats = 500 - parl.coalitionSeats;
 
     // Case 1: Low approval/stability or explicit No-Confidence check -> Vote of No Confidence!
-    if ((st.approval < 56 || st.stability < 56 || mode === 'no_confidence') && parl.oppositionSeats >= 235) {
+    if (!world._skipLegacyNoConfV260 && (st.approval < 56 || st.stability < 56 || mode === 'no_confidence') && parl.oppositionSeats >= 235) {
       const stateNpcs = Object.values(world.npcs)
         .filter((n) => n.alive && !n.retired && n.stateId === st.id && (!head || n.id !== head.id))
         .sort((a, b) => (b.knowledge.politics + b.personality.ambition) - (a.knowledge.politics + a.personality.ambition));
@@ -5006,7 +5020,7 @@
         st.stability = Math.min(86, st.stability + 10);
         parl.coalitionSeats = 285;
         parl.oppositionSeats = 215;
-        parl.lastBillPassed = `มติอภิปรายไม่ไว้วางใจ 통과 (${parl.oppositionSeats + 45}/500 เสียง) — แต่งตั้ง ${newPM.name} เป็นผู้นำคนใหม่`;
+        parl.lastBillPassed = `มติอภิปรายไม่ไว้วางใจ ผ่านมติ (${parl.oppositionSeats + 45}/500 เสียง) — แต่งตั้ง ${newPM.name} เป็นผู้นำคนใหม่`;
 
         const narrative = `🏛️⚖️ [มติรัฐสภาเปลี่ยนขั้วรัฐบาล!] รัฐสภาแห่ง ${st.name} ลงมติไม่ไว้วางใจ ${oldName} ด้วยคะแนนท่วมท้น และเลือก "${newPM.name}" (${newPM.faction || newPM.personality.archetypeLabel}) ขึ้นดำรงตำแหน่งผู้นำรัฐคนใหม่ตามวิถีรัฐธรรมนูญ ฟื้นฟูความเชื่อมั่นประชาชนเป็น ${st.approval}%!`;
         addChronicle(world, 'PARLIAMENT', narrative, st.id, { personId: newPM.id });
@@ -8117,7 +8131,6 @@
     const p = _origCalcPotentialV160(world, stateId);
     const st = world.states[stateId];
     if (!st) return p;
-    if (!st.techBranches) ensureStateWorldSystems(world, st);
     const mult = techMultiplier(st) * (st.isExiled ? 0 : 1);
     p.techMultiplierPct = Math.round(mult * 100);
     p.landPower = Math.round(p.landPower * mult);
@@ -8560,7 +8573,7 @@
   const _origExecBattleV160 = executeTacticalBattle;
   executeTacticalBattle = function (world, war, frontIndex, rngInstance) {
     const b = _origExecBattleV160(world, war, frontIndex, rngInstance);
-    try { postBattleEffects(world, war, b); } catch (e) {}
+    try { postBattleEffects(world, war, b); } catch (e) { recordSuppressedError(world, 'executeTacticalBattle.postBattleEffects', e); }
     return b;
   };
 
@@ -10814,11 +10827,11 @@
     const p = _origCalcPotentialV170(world, stateId);
     const st = world.states[stateId];
     if (!st) return p;
-    if (!st.militaryReadiness) ensureStateDeepProfileV170(world, st);
     // Apply doctrine, readiness, fuel/ammo & space intelligence modifiers (Sections 31, 32, 44)
     const mr = st.militaryReadiness;
-    const readinessMod = clamp(0.65 + (mr.overallScore / 100) * 0.45, 0.45, 1.25);
-    const doc = st.doctrineType;
+    const overallScore = mr && Number.isFinite(mr.overallScore) ? mr.overallScore : 80;
+    const readinessMod = clamp(0.65 + (overallScore / 100) * 0.45, 0.45, 1.25);
+    const doc = st.doctrineType || 'Combined Arms';
     const landDocMod = ['Mechanized', 'Offensive', 'Attritional'].includes(doc) ? 1.08 : 1.0;
     const airDocMod = ['Air Superiority', 'Missile-centric', 'Expeditionary'].includes(doc) ? 1.10 : 1.0;
     const navDocMod = ['Naval Power', 'Expeditionary'].includes(doc) ? 1.12 : 1.0;
@@ -16004,7 +16017,7 @@
       if (activeWar) {
         if (!ev.warId) ev.warId = activeWar.id;
         if ((!activeWar.battleIds || activeWar.battleIds.length === 0) && typeof ensureWarCampaignsAndBattles === 'function') {
-          try { ensureWarCampaignsAndBattles(world, activeWar); } catch (e) {}
+          try { ensureWarCampaignsAndBattles(world, activeWar); } catch (e) { recordSuppressedError(world, 'enrichChronicleEventV220.ensureWarCampaignsAndBattles', e); }
         }
         if (activeWar.battleIds && activeWar.battleIds.length > 0 && !ev.battleId && cat !== 'WAR') {
           ev.battleId = activeWar.battleIds[0];
@@ -36456,11 +36469,17 @@
     ensurePartiesV260(world);
     const st = world.states[stateId];
 
-    // Save pre-call head and leader state in case original 'no_confidence' retired the head prematurely
+    // Save pre-call head and leader state in case anything still retires head prematurely
     const preHeadId = st.positions?.HEAD_OF_STATE;
     const preHeadNpc = preHeadId ? world.npcs[preHeadId] : null;
-    const preHeadWasRetired = preHeadNpc ? !!preHeadNpc.retired : false;
-    const preChronLen = Array.isArray(world.chronicle) ? world.chronicle.length : 0;
+    const preHeadSnapshot = preHeadNpc ? {
+      retired: !!preHeadNpc.retired,
+      positionId: preHeadNpc.positionId,
+      positionTitle: preHeadNpc.positionTitle,
+      tier: preHeadNpc.tier,
+      authority: preHeadNpc.authority
+    } : null;
+    const preChronSeq = world._chronSeq || 0;
 
     if (mode === 'election') {
       if (st.parliament) st.parliament.sessionsHeld = (st.parliament.sessionsHeld || 1) + 1;
@@ -36476,13 +36495,49 @@
       return { ok: true, noConfidence: ncRes, narrative: ncRes.narrative || 'อภิปรายไม่ไว้วางใจเสร็จสิ้น' };
     }
 
-    // For mode === 'auto', call original for tax/infra bill effects, but revert any random head replacement and keep party seat allocation!
-    const res = _origHoldParliamentSessionV260(world, stateId, mode);
-    if (preHeadNpc && !preHeadWasRetired && preHeadNpc.retired && st.positions.HEAD_OF_STATE !== preHeadId) {
-      // Revert legacy fake no-confidence head replacement and run real party no-confidence instead
+    if (mode === 'auto') {
+      const supportRatio = Math.min(0.85, Math.max(0.30, ((st.approval || 60) * 0.55 + (st.stability || 60) * 0.45) / 100));
+      const oppSeatsEst = 500 - Math.round(500 * supportRatio);
+      if (((st.approval || 60) < 56 || (st.stability || 60) < 56) && oppSeatsEst >= 235) {
+        if (st.parliament) st.parliament.sessionsHeld = (st.parliament.sessionsHeld || 1) + 1;
+        const ncRes = runNoConfidenceV260(world, stateId, {});
+        syncLegacyPoliticsV260(world, stateId);
+        return { ok: true, noConfidence: ncRes, narrative: ncRes.narrative || 'อภิปรายไม่ไว้วางใจเสร็จสิ้น' };
+      }
+    }
+
+    // For mode === 'auto' normal bills, bypass legacy no-confidence and keep party seat allocation!
+    const prevSkipNoConf = world._skipLegacyNoConfV260;
+    world._skipLegacyNoConfV260 = true;
+    let res;
+    try {
+      res = _origHoldParliamentSessionV260(world, stateId, mode);
+    } finally {
+      world._skipLegacyNoConfV260 = prevSkipNoConf;
+    }
+
+    if (preHeadNpc && preHeadSnapshot && !preHeadSnapshot.retired && preHeadNpc.retired && st.positions.HEAD_OF_STATE !== preHeadId) {
+      const strayId = st.positions.HEAD_OF_STATE;
+      const strayNpc = strayId ? world.npcs[strayId] : null;
+      if (strayNpc && strayNpc.id !== preHeadId && strayNpc.positionId === 'HEAD_OF_STATE') {
+        strayNpc.positionId = 'SENIOR_OFFICIAL';
+        strayNpc.positionTitle = POSITION_MATRIX.SENIOR_OFFICIAL?.title || 'เจ้าหน้าที่อาวุโส';
+        strayNpc.tier = POSITION_MATRIX.SENIOR_OFFICIAL?.tier ?? strayNpc.tier;
+        strayNpc.authority = POSITION_MATRIX.SENIOR_OFFICIAL?.authority ?? strayNpc.authority;
+      }
       preHeadNpc.retired = false;
+      preHeadNpc.positionId = preHeadSnapshot.positionId;
+      preHeadNpc.positionTitle = preHeadSnapshot.positionTitle;
+      preHeadNpc.tier = preHeadSnapshot.tier;
+      preHeadNpc.authority = preHeadSnapshot.authority;
       st.positions.HEAD_OF_STATE = preHeadId;
-      if (world.chronicle.length > preChronLen) world.chronicle.shift();
+      if ((world._chronSeq || 0) > preChronSeq && Array.isArray(world.chronicle) && world.chronicle[0]?.category === 'PARLIAMENT') {
+        const fakeEv = world.chronicle.shift();
+        if (fakeEv && Array.isArray(world.actionLedgerV270)) {
+          const idxL = world.actionLedgerV270.findIndex((a) => a && a.chronicleId === fakeEv.id);
+          if (idxL !== -1) world.actionLedgerV270.splice(idxL, 1);
+        }
+      }
       runNoConfidenceV260(world, stateId, {});
     }
     syncLegacyPoliticsV260(world, stateId);
@@ -40161,7 +40216,7 @@
   function computeLifePathScoresV270(world, person, opts = {}) {
     const stId = opts.stateId || person.stateId || 'TH';
     const st = (world && world.states && world.states[stId]) || (world && world.states && Object.values(world.states)[0]);
-    if (st && !st.needsV270) computeStateNeedsV270(world, st, { silent: true });
+    if (st && !st.needsV270 && !opts.readOnly) computeStateNeedsV270(world, st, { silent: true });
     const needs = (st && st.needsV270) || {};
 
     const tr = person.traits || {
@@ -40378,13 +40433,22 @@
 
   function decideLifePathV270(world, person, rngInstance = null, opts = {}) {
     if (!world || !person) return null;
-    ensureLifePathStateV270(world);
+    const isReadOnly = Boolean(opts && (opts.readOnly || opts.dryRun));
+    if (!isReadOnly) ensureLifePathStateV270(world);
     const rng = rngInstance || new SeededRNG(((world.seed || 2026) + (world.tick || 1) * 8803 + hashStr(String(person.id || person.name || 'P'))) >>> 0);
 
     const { scores, reasonsByPath, effWealthM, house, st } = computeLifePathScoresV270(world, person, opts);
-    // Softmax with temperature 12
-    const dec = decideV270(world, person, scores, [], rng, 12);
-    const choice = dec.choice || 'CIVIL_SERVICE';
+    let choice = 'CIVIL_SERVICE';
+    if (isReadOnly) {
+      let bestScore = -Infinity;
+      Object.keys(scores || {}).forEach((k) => {
+        if (scores[k] > bestScore) { bestScore = scores[k]; choice = k; }
+      });
+    } else {
+      // Softmax with temperature 12
+      const dec = decideV270(world, person, scores, [], rng, 12);
+      choice = dec.choice || 'CIVIL_SERVICE';
+    }
     const mainReason = reasonsByPath[choice] || 'เลือกตามความถนัดและความต้องการของประเทศ';
     const topNeed = st ? getTopNeedsV270(world, st.id, 1)[0] : null;
     const reasonsTh = [
@@ -40412,6 +40476,7 @@
       choice,
       reasonTh: mainReason
     });
+    if (isReadOnly) return lifePathRecord;
     person.lifePathV270 = lifePathRecord;
 
     // If person is an NPC (or being finalized as an NPC), set track, positionId, memories, and hooks
@@ -41467,7 +41532,7 @@
   const _origCreateInitialWorldV270 = createInitialWorld;
   const _seedSnapshotCacheV270 = new Map();
   let _v8ModV270 = null;
-  try { if (typeof require === 'function') _v8ModV270 = require('v8'); } catch (e) {}
+  try { if (typeof require === 'function') _v8ModV270 = require('v8'); } catch (e) { _v8ModV270 = null; /* Browser environment without Node v8 */ }
 
   createInitialWorld = function (seed = 202611717) {
     if (_v8ModV270 && _seedSnapshotCacheV270.has(seed)) {
@@ -41484,20 +41549,23 @@
     const world = _origCreateInitialWorldV270(seed);
     ensureWorldSystemsV270(world);
     if (_v8ModV270) {
+      const s1 = world._summaryCache, s2 = world._stateBuckets, s3 = world._powerCache, s4 = world._reportsCache;
       try {
         if (_seedSnapshotCacheV270.size >= 2) {
           for (const k of _seedSnapshotCacheV270.keys()) {
             if (k !== 202611717) { _seedSnapshotCacheV270.delete(k); break; }
           }
         }
-        const s1 = world._summaryCache, s2 = world._stateBuckets, s3 = world._powerCache, s4 = world._reportsCache;
         delete world._summaryCache; delete world._stateBuckets; delete world._powerCache; delete world._reportsCache;
         _seedSnapshotCacheV270.set(seed, _v8ModV270.serialize(world));
+      } catch (e) {
+        recordSuppressedError(world, 'createInitialWorld._seedSnapshotCacheV270', e);
+      } finally {
         if (s1) world._summaryCache = s1;
         if (s2) world._stateBuckets = s2;
         if (s3) world._powerCache = s3;
         if (s4) world._reportsCache = s4;
-      } catch (e) {}
+      }
     }
     return world;
   };
@@ -42362,6 +42430,16 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
   };
   const MAIN_TABS = ['entity', 'map', 'states', 'cities', 'npcs', 'military', 'wars', 'alliances', 'finance', 'summit', 'legislation', 'shadow', 'kin', 'parties', 'needs', 'founders', 'nextgen', 'watchlist', 'observer', 'edit', 'logistics', 'chronicle', 'benchmark', 'world'];
 
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+  const escapeAttr = escapeHtml;
+
   const Engine = window.World2026Engine;
   let world = Engine.createInitialWorld(202611717);
   let simInterval = null;
@@ -42444,9 +42522,9 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
       uiState.navHistory
         .map(
           (h) => `
-          <button data-hist-type="${h.type}" data-hist-id="${h.id}"
+          <button data-hist-type="${escapeAttr(h.type)}" data-hist-id="${escapeAttr(h.id)}"
             class="px-2 py-0.5 rounded bg-slate-800/90 hover:bg-sky-600/40 text-slate-200 hover:text-white text-[11px] border border-slate-700 transition whitespace-nowrap">
-            ${h.label}
+            ${escapeHtml(h.label)}
           </button>`
         )
         .join('');
@@ -45133,7 +45211,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
                 .join('')}
             </select>
           </div>
-          <input id="inpCityWindowSearch" type="text" value="${uiState.dossierCitySearch}" placeholder="🔍 ค้นหาชื่อเมือง / ภูมิภาค..."
+          <input id="inpCityWindowSearch" type="text" value="${escapeAttr(uiState.dossierCitySearch || '')}" placeholder="🔍 ค้นหาชื่อเมือง / ภูมิภาค..."
             class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white" />
 
           <div class="space-y-1.5 max-h-[520px] overflow-y-auto pt-1">
@@ -45408,7 +45486,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
                 <option value="civilian" ${filterTr === 'civilian' ? 'selected' : ''}>สายบริหารราชการ/ผู้ว่าฯ</option>
                 <option value="business" ${filterTr === 'business' ? 'selected' : ''}>สายธุรกิจ/อุตสาหกรรม</option>
               </select>
-              <input id="inpNpcDirectorySearch" type="text" value="${uiState.dossierNpcSearch}" placeholder="พิมพ์ชื่อตัวละคร หรือตำแหน่ง..."
+              <input id="inpNpcDirectorySearch" type="text" value="${escapeAttr(uiState.dossierNpcSearch || '')}" placeholder="พิมพ์ชื่อตัวละคร หรือตำแหน่ง..."
                 class="bg-slate-900 border border-slate-700 rounded px-3 py-1 text-xs text-white w-56" />
             </div>
             <span class="text-xs text-slate-400">พบตัวละครที่ตรงเงื่อนไข <b class="text-white">${npcs.length}</b> คน</span>
@@ -45698,7 +45776,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
             <h3 class="font-bold text-purple-300 border-b border-slate-800 pb-1.5">⚖️ กลุ่มการเมืองที่ทรงอิทธิพลที่สุด (Strongest Factions)</h3>
             ${pr.strongestFactions.map((f) => `<div class="flex justify-between items-center bg-slate-900 p-2 rounded border border-slate-800">
               <div>
-                ${entLink(`faction:${f.name}`, `<b>[${f.stateId}] ${f.name}</b>`)}
+                ${entLink(`faction:${f.name}`, `[${f.stateId}] ${f.name}`)}
                 <div class="text-[10px] text-slate-400">อุดมการณ์: ${f.ideology} • ทุน $${f.funding}B • มวลชนหนุน ${f.publicSupport}%</div>
               </div>
               <span class="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold">Power ${f.power}%</span>
@@ -45812,8 +45890,8 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
                 ${entLink(`intelop:${op.id}`, `🕵️ ${op.label}`)}
                 <span class="px-2 py-0.5 rounded text-[10px] font-bold ${op.detected ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'}">${op.detected ? '🚨 ถูกเปิดโปง!' : '🕶️ ปกปิดสำเร็จ'}</span>
               </div>
-              <div class="text-slate-300">${entLink(`state:${op.sponsorStateId}`, op.sponsorStateId)} ➔ ${entLink(`state:${op.targetStateId}`, op.targetStateId)} • ${op.consequence}</div>
-              <div class="text-[10px] text-amber-300">🔍 Why: ${op.whyOutcome}</div>
+              <div class="text-slate-300">${entLink(`state:${op.sponsorStateId}`, op.sponsorStateId)} ➔ ${entLink(`state:${op.targetStateId}`, op.targetStateId)} • ${escapeHtml(op.consequence)}</div>
+              <div class="text-[10px] text-amber-300">🔍 Why: ${escapeHtml(op.whyOutcome)}</div>
             </div>`).join('')}
           </div>
           <div class="bg-slate-950 p-3.5 rounded-xl border border-sky-500/40 space-y-2">
@@ -45848,16 +45926,16 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
             <div class="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800 pb-2">
               <h3 class="font-bold text-sky-300">🔍 Debug / Observer "Why?" Inspector (วิเคราะห์เหตุผลเบื้องหลัง AI)</h3>
               <div class="flex gap-1">
-                <input id="inpDebugUri" type="text" value="${uiState.debugInspectUri || 'state:TH'}" placeholder="เช่น state:TH, person:NPC_1, war:..." class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white w-44" />
+                <input id="inpDebugUri" type="text" value="${escapeAttr(uiState.debugInspectUri || 'state:TH')}" placeholder="เช่น state:TH, person:NPC_1, war:..." class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white w-44" />
                 <button id="btnRunDebugInspect" type="button" class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold">ตรวจสอบ</button>
               </div>
             </div>
             <div class="bg-slate-900 p-3 rounded-lg border border-slate-800 space-y-2">
-              <div class="font-bold text-white text-sm">${insp.title}</div>
+              <div class="font-bold text-white text-sm">${escapeHtml(insp.title)}</div>
               ${(insp.sections || []).map((sec) => `<div class="space-y-1">
-                <div class="text-amber-300 font-semibold">${sec.heading}</div>
+                <div class="text-amber-300 font-semibold">${escapeHtml(sec.heading)}</div>
                 <ul class="list-disc list-inside text-slate-300 space-y-0.5">
-                  ${(sec.items || []).map((it) => `<li>${it}</li>`).join('')}
+                  ${(sec.items || []).map((it) => `<li>${escapeHtml(it)}</li>`).join('')}
                 </ul>
               </div>`).join('')}
             </div>
@@ -46002,7 +46080,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
                   ? 'bg-sky-600/30 border border-sky-500 text-white font-bold'
                   : 'bg-slate-800/60 hover:bg-slate-800 text-slate-300'
               }">
-                <span>${c.isCapital ? '★ ' : ''}${c.name} (${c.stateId})</span>
+                <span>${c.isCapital ? '★ ' : ''}${escapeHtml(c.name)} (${escapeHtml(c.stateId)})</span>
                 <span class="text-[11px] text-amber-300">เสบียง ${Engine.getTotalSupplyScore(c.supplies).toLocaleString()}</span>
               </button>`
             )
@@ -46012,8 +46090,8 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
         <div class="lg:col-span-2 bg-slate-900/90 border border-slate-800 rounded-xl p-4 space-y-4">
           <div class="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800 pb-3">
             <div>
-              <h3 class="text-base font-bold text-white">แก้ไขเมือง: ${city.name} (${st.name})</h3>
-              <p class="text-xs text-slate-400">รหัส: ${city.id} • เมื่อกดบันทึก จะยังคงอยู่ที่หน้าของ ${city.name} ต่อทันที</p>
+              <h3 class="text-base font-bold text-white">แก้ไขเมือง: ${escapeHtml(city.name)} (${escapeHtml(st.name)})</h3>
+              <p class="text-xs text-slate-400">รหัส: ${escapeHtml(city.id)} • เมื่อกดบันทึก จะยังคงอยู่ที่หน้าของ ${escapeHtml(city.name)} ต่อทันที</p>
             </div>
             <div class="flex gap-2">
               <button data-open-city="${city.id}" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold">
@@ -46631,11 +46709,11 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
               </div>
               <div>
                 <label class="text-[11px] text-slate-400 block">กลุ่มการเมือง (Faction)</label>
-                <input id="inpEditNpcFaction" type="text" value="${npc.faction || ''}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-amber-300" />
+                <input id="inpEditNpcFaction" type="text" value="${escapeAttr(npc.faction || '')}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-amber-300" />
               </div>
               <div>
                 <label class="text-[11px] text-slate-400 block">อุดมการณ์ (Ideology)</label>
-                <input id="inpEditNpcIdeology" type="text" value="${npc.politicalIdeology || npc.ideology || 'Pragmatist'}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-sky-300" />
+                <input id="inpEditNpcIdeology" type="text" value="${escapeAttr(npc.politicalIdeology || npc.ideology || 'Pragmatist')}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-sky-300" />
               </div>
               <div>
                 <label class="text-[11px] text-slate-400 block">อำนาจจริง (Real Power)</label>
@@ -46808,12 +46886,12 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
               </div>
               <div>
                 <label class="text-[11px] text-slate-400 block">หลักนิยมทหาร (Doctrine)</label>
-                <input id="inpStDoctrine" type="text" value="${st.doctrineType || 'Combined Arms'}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-rose-300" />
+                <input id="inpStDoctrine" type="text" value="${escapeAttr(st.doctrineType || 'Combined Arms')}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-rose-300" />
               </div>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
               ${(st.factions || []).map((f, fIdx) => `<div class="bg-slate-950 p-2 rounded border border-slate-800 flex justify-between items-center">
-                <span class="truncate pr-2"><b>${f.name}</b> (${f.type})</span>
+                <span class="truncate pr-2"><b>${escapeHtml(f.name)}</b> (${escapeHtml(f.type)})</span>
                 <input data-edit-fac-idx="${fIdx}" type="number" value="${f.power ?? f.influence ?? 25}" class="w-16 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-amber-300 text-right font-bold" />
               </div>`).join('')}
             </div>
@@ -47287,7 +47365,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
     const isCombat = !!(ev.isCombatReport || ev.battleId || /BATTLE|WAR|CARRIER_OPS|THEATER_COMMAND|WAR_DISPATCH|BATTLE_AAR/.test(ev.category));
     const badgesHtml = (ev.quickBadges && ev.quickBadges.length > 0)
       ? `<div class="flex flex-wrap gap-1.5 pt-0.5">
-          ${ev.quickBadges.map((b) => `<span class="px-2 py-0.5 rounded-md bg-slate-900/95 border border-slate-700/80 text-[10px] text-sky-300 font-semibold">${b}</span>`).join('')}
+          ${ev.quickBadges.map((b) => `<span class="px-2 py-0.5 rounded-md bg-slate-900/95 border border-slate-700/80 text-[10px] text-sky-300 font-semibold">${escapeHtml(b)}</span>`).join('')}
         </div>`
       : '';
 
@@ -47317,14 +47395,14 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
         <div class="w-[82px] sm:w-[98px] shrink-0 flex flex-col items-start gap-1 pt-0.5 select-none">
           <span class="text-sky-400 font-mono text-[11px] font-bold leading-none tracking-tight">[${ev.date}]</span>
           <span class="px-1.5 py-0.5 rounded ${watchCatCls(ev.category)} text-[9px] sm:text-[10px] font-bold leading-tight break-all max-w-full">${ev.category}</span>
-          ${ev.subBadge ? `<span class="px-1.5 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700/80 text-[9px] leading-tight max-w-full truncate" title="${ev.categoryLabelTh || ''}">${ev.subBadge}</span>` : ''}
+          ${ev.subBadge ? `<span class="px-1.5 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700/80 text-[9px] leading-tight max-w-full truncate" title="${escapeAttr(ev.categoryLabelTh || '')}">${escapeHtml(ev.subBadge)}</span>` : ''}
         </div>
 
         <!-- Right Column: Wide Detailed Report Body + Metrics + Deep Reader Links -->
         <div class="flex-1 min-w-0 space-y-1.5">
           ${ev.headline ? `
-            <div class="font-bold text-amber-200 hover:text-amber-300 text-xs sm:text-[13px] leading-snug cursor-pointer transition" data-open-chron-report="${ev.id}">
-              ${ev.headline}
+            <div class="font-bold text-amber-200 hover:text-amber-300 text-xs sm:text-[13px] leading-snug cursor-pointer transition" data-open-chron-report="${escapeAttr(ev.id)}">
+              ${escapeHtml(ev.headline)}
             </div>
           ` : ''}
           <div class="text-slate-100 text-xs leading-relaxed break-words">
@@ -47374,7 +47452,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
       const gId = Engine.classifyChronicleEventGroupV210 ? Engine.classifyChronicleEventGroupV210(e) : 'INTEL_WORLD';
       groupCounts[gId] = (groupCounts[gId] || 0) + 1;
     });
-    const chip = (attr, val, label, on) => `<button type="button" ${attr}="${val}" class="px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap border ${on ? 'bg-emerald-600 border-emerald-400 text-white font-bold' : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'}">${label}</button>`;
+    const chip = (attr, val, label, on) => `<button type="button" ${attr}="${escapeAttr(val)}" class="px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap border ${on ? 'bg-emerald-600 border-emerald-400 text-white font-bold' : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'}">${escapeHtml(label)}</button>`;
     const reportGroups = Engine.WATCHLIST_REPORT_GROUPS_V210 || [];
     return `
       <div class="bg-slate-900/95 border border-emerald-500/40 rounded-xl p-2.5 space-y-2.5">
@@ -47437,7 +47515,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
           ${chip('data-watch-cat', 'ALL', 'ทุกหมวดย่อย', uiState.watchCat === 'ALL')}
           ${Object.keys(cats).sort().map((c) => chip('data-watch-cat', c, `${c} (${cats[c]})`, uiState.watchCat === c)).join('')}
         </div>
-        <input id="inpWatchSearch" type="text" value="${String(uiState.watchSearch || '').replace(/"/g, '&quot;')}" placeholder="🔎 ค้นหาในเหตุการณ์ (ข้อความ / วันที่ / หัวข้อรายงาน)..." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+        <input id="inpWatchSearch" type="text" value="${escapeAttr(uiState.watchSearch || '')}" placeholder="🔎 ค้นหาในเหตุการณ์ (ข้อความ / วันที่ / หัวข้อรายงาน)..." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
         <div class="relative">
           <button id="watchNewPill" type="button" class="hidden absolute z-10 left-1/2 -translate-x-1/2 top-1 px-3 py-1 rounded-full bg-sky-600 text-white text-[11px] font-bold shadow-lg"></button>
           <div id="watchChronList" class="rounded-xl border border-slate-800 bg-slate-950 px-2 overflow-y-auto" style="height:max(420px,calc(100dvh - 300px));overflow-y:auto;overflow-anchor:none;-webkit-overflow-scrolling:touch"></div>
@@ -47578,7 +47656,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
               <div class="flex justify-between items-start">
                 <div>
                   <span class="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">👑 ติดตามรัฐ (State)</span>
-                  <h4 class="text-sm font-bold text-white mt-1">${s.flag || ''} ${s.name}</h4>
+                  <h4 class="text-sm font-bold text-white mt-1">${escapeHtml(s.flag || '')} ${escapeHtml(s.name)}</h4>
                 </div>
                 <button data-unpin-watch="${idx}" class="text-slate-400 hover:text-rose-400 text-xs">✕ เลิกติดตาม</button>
               </div>
@@ -47601,7 +47679,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
               <div class="flex justify-between items-start">
                 <div>
                   <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">🏙️ ติดตามเมือง (City)</span>
-                  <h4 class="text-sm font-bold text-white mt-1">${c.name} (${st ? st.shortName : c.stateId})</h4>
+                  <h4 class="text-sm font-bold text-white mt-1">${escapeHtml(c.name)} (${escapeHtml(st ? st.shortName : c.stateId)})</h4>
                 </div>
                 <button data-unpin-watch="${idx}" class="text-slate-400 hover:text-rose-400 text-xs">✕ เลิกติดตาม</button>
               </div>
@@ -47621,14 +47699,14 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
               <div class="flex justify-between items-start">
                 <div>
                   <span class="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[10px] font-bold">🧑 ติดตามบุคคล (Character)</span>
-                  <h4 class="text-sm font-bold text-white mt-1">${n.name} (${n.stateId})</h4>
-                  <div class="text-[11px] text-slate-400">${n.positionTitle}</div>
+                  <h4 class="text-sm font-bold text-white mt-1">${escapeHtml(n.name)} (${escapeHtml(n.stateId)})</h4>
+                  <div class="text-[11px] text-slate-400">${escapeHtml(n.positionTitle)}</div>
                 </div>
                 <button data-unpin-watch="${idx}" class="text-slate-400 hover:text-rose-400 text-xs">✕ เลิกติดตาม</button>
               </div>
               <div class="bg-slate-900 p-2 rounded border border-slate-800 text-[11px] space-y-1">
                 <div>IQ: <b>${n.intelligence}</b> • ทะเยอทะยาน: <b>${n.personality.ambition}</b> • พึงพอใจ: <b class="${n.satisfaction < 45 ? 'text-rose-400' : 'text-emerald-400'}">${n.satisfaction || 75}%</b></div>
-                <div class="text-amber-300 truncate">💭 ${n.humanThought || '-'}</div>
+                <div class="text-amber-300 truncate">💭 ${escapeHtml(n.humanThought || '-')}</div>
               </div>
               <button data-open-npc="${n.id}" class="w-full py-1.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-bold text-[11px]">เปิดแฟ้มประวัติบุคคล</button>
             </div>`;
@@ -47641,7 +47719,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
               <div class="flex justify-between items-start">
                 <div>
                   <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold">⚓ ติดตามกองทัพ/กองเรือ</span>
-                  <h4 class="text-sm font-bold text-white mt-1">${u.name} (${u.stateId})</h4>
+                  <h4 class="text-sm font-bold text-white mt-1">${escapeHtml(u.name)} (${escapeHtml(u.stateId)})</h4>
                 </div>
                 <button data-unpin-watch="${idx}" class="text-slate-400 hover:text-rose-400 text-xs">✕ เลิกติดตาม</button>
               </div>
@@ -47718,7 +47796,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
           <div class="flex flex-wrap items-center gap-1.5">
             <input id="inpWatchEntitySearch" type="text" placeholder="🔎 ค้นหา Entity ที่จะติดตาม..." class="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white w-44" />
             <select id="selTrackEntityQuickAdd" class="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white max-w-[210px]">
-              ${Engine.searchAllEntities(world, '', 60).map((it) => `<option value="${it.uri}">[${it.type}] ${it.title}</option>`).join('')}
+              ${Engine.searchAllEntities(world, '', 60).map((it) => `<option value="${escapeAttr(it.uri)}">[${escapeHtml(it.type)}] ${escapeHtml(it.title)}</option>`).join('')}
             </select>
             <button id="btnAddTrackEntityUriNow" type="button" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">+ ติดตาม</button>
           </div>
@@ -47789,7 +47867,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
     document.getElementById('inpWatchEntitySearch')?.addEventListener('input', (e) => {
       const sel = document.getElementById('selTrackEntityQuickAdd');
       if (!sel) return;
-      sel.innerHTML = Engine.searchAllEntities(world, e.target.value.trim(), 60).map((it) => `<option value="${it.uri}">[${it.type}] ${it.title}</option>`).join('');
+      sel.innerHTML = Engine.searchAllEntities(world, e.target.value.trim(), 60).map((it) => `<option value="${escapeAttr(it.uri)}">[${escapeHtml(it.type)}] ${escapeHtml(it.title)}</option>`).join('');
     });
     document.getElementById('btnAddTrackEntityUriNow')?.addEventListener('click', () => {
       const uri = document.getElementById('selTrackEntityQuickAdd')?.value;
@@ -48195,30 +48273,31 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
     if (!rawText) return '';
     const tokens = buildEntityTokenDictionary();
     const placeholders = [];
-    let working = String(rawText);
+    let working = String(rawText).replace(/\u0000/g, '');
 
     for (let i = 0; i < tokens.length; i++) {
       const tk = tokens[i];
       if (!tk.text || tk.text.length < 3) continue;
       const idx = working.indexOf(tk.text);
       if (idx !== -1) {
-        const ph = `__ENTLNK_${placeholders.length}__`;
+        const ph = `\u0000ENTLNK_${placeholders.length}\u0000`;
         placeholders.push(
-          `<button type="button" data-entity-link="${tk.uri}" class="text-sky-400 hover:text-amber-300 underline font-semibold transition">${tk.text}</button>`
+          `<button type="button" data-entity-link="${escapeAttr(tk.uri)}" class="text-sky-400 hover:text-amber-300 underline font-semibold transition">${escapeHtml(tk.text)}</button>`
         );
         working = working.split(tk.text).join(ph);
         if (placeholders.length >= 10) break;
       }
     }
 
+    working = escapeHtml(working);
     for (let j = 0; j < placeholders.length; j++) {
-      working = working.split(`__ENTLNK_${j}__`).join(placeholders[j]);
+      working = working.split(`\u0000ENTLNK_${j}\u0000`).join(placeholders[j]);
     }
     return working;
   }
 
   function entLink(uri, label, extraCls = 'text-sky-400 hover:text-amber-300 hover:underline font-bold') {
-    return `<button type="button" data-entity-link="${uri}" class="text-left transition ${extraCls}">${label}</button>`;
+    return `<button type="button" data-entity-link="${escapeAttr(uri)}" class="text-left transition ${extraCls}">${escapeHtml(label)}</button>`;
   }
 
   // =========================================================================
@@ -49583,7 +49662,6 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
     // -----------------------------------------------------------------------
     else if (resolved.type === 'war') {
       const w = d;
-      Engine.ensureWarCampaignsAndBattles(world, w);
       const atk = w.attackerPotential || Engine.calculateStateCombatPotential(world, w.attackerId);
       const def = w.defenderPotential || Engine.calculateStateCombatPotential(world, w.defenderId);
       const battles = (w.battleIds || []).map((id) => world.battles[id]).filter(Boolean);
@@ -49593,7 +49671,6 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
       bodyHtml = `
         <div class="space-y-4 text-xs">
           ${(() => {
-            Engine.ensureWarMultiFrontsV200(world, w);
             const iaA = w.intelAssessment?.[w.attackerId];
             const iaB = w.intelAssessment?.[w.defenderId];
             return `
@@ -49762,7 +49839,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
         </div>
       `;
         } else if (resolved.type === 'alliance') {
-      if (Engine.ensureLivingAlliancesAndResistanceV210) Engine.ensureLivingAlliancesAndResistanceV210(world);
+      if ((!world.alliances || world.alliances.length === 0) && Engine.ensureLivingAlliancesAndResistanceV210) Engine.ensureLivingAlliancesAndResistanceV210(world);
       const al = d;
       const catMeta = (Engine.ALLIANCE_CATEGORIES_V210 || {})[al.category] || { label: al.type };
       const targetSt = al.targetHegemonId ? world.states[al.targetHegemonId] : null;
@@ -49828,7 +49905,6 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
         </div>
       `;
     } else if (resolved.type === 'company') {
-      Engine.enrichCompaniesConnectionV200(world);
       const co = d;
       bodyHtml = `
         <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2.5 text-xs">
@@ -50026,8 +50102,8 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
         <!-- Rule 14: Unmistakable Current Page Ownership Banner -->
         <div class="bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 border-y-2 border-sky-500/60 py-3 px-4 flex flex-wrap justify-between items-center gap-2">
           <div>
-            <div class="text-[11px] font-mono font-bold text-amber-400 uppercase tracking-wider">━━━━━ ${resolved.badge} • URI: [${resolved.uri}] ━━━━━</div>
-            <h2 class="text-xl font-bold text-white mt-0.5">${resolved.title}</h2>
+            <div class="text-[11px] font-mono font-bold text-amber-400 uppercase tracking-wider">━━━━━ ${escapeHtml(resolved.badge)} • URI: [${escapeHtml(resolved.uri)}] ━━━━━</div>
+            <h2 class="text-xl font-bold text-white mt-0.5">${escapeHtml(resolved.title)}</h2>
           </div>
           <span class="px-3 py-1 rounded-full bg-sky-500/20 border border-sky-500/40 text-sky-300 text-xs font-bold">
             📍 Current Dedicated Page
@@ -50463,7 +50539,6 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
   function renderWarsWindow() {
     const box = document.getElementById('warsWindowBody');
     if (!box) return;
-    if (Engine.ensureCoalitionTheaterCommandsV210) Engine.ensureCoalitionTheaterCommandsV210(world);
 
     const wars = world.wars || [];
     const statesList = Object.values(world.states).filter((s) => !s.isExiled);
@@ -50483,8 +50558,6 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
           <p class="text-xs text-slate-400 max-w-2xl mx-auto">คุณสามารถกดปุ่มจำลองจุดปะทะยุทธศาสตร์ (Flashpoints) ด้านบน หรือเลือกคู่สงครามเพื่อทดสอบ <b>ระบบผู้บัญชาการกองกำลังผสมพหุชาติ (Multinational Coalition Theater Command)</b> และดูรายละเอียดสมรภูมิรบทั้งหมดได้ทันที</p>
         </div>`
       : wars.map((w) => {
-          Engine.ensureWarMultiFrontsV200(world, w);
-          Engine.ensureWarCampaignsAndBattles(world, w);
           const stA = world.states[w.attackerId];
           const stB = world.states[w.defenderId];
           const atkCmd = w.attackerCoalitionCommand || (world.theaterCommands || {})[`THEATER_${w.id}_ATTACKER`];
@@ -50654,8 +50727,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
   function renderAlliancesWindow() {
     const box = document.getElementById('alliancesWindowBody');
     if (!box) return;
-    if (Engine.ensureLivingAlliancesAndResistanceV210) Engine.ensureLivingAlliancesAndResistanceV210(world);
-    if (Engine.calculateStateThreatPerceptionsV210) Engine.calculateStateThreatPerceptionsV210(world);
+    if ((!world.alliances || world.alliances.length === 0) && Engine.ensureLivingAlliancesAndResistanceV210) Engine.ensureLivingAlliancesAndResistanceV210(world);
 
     const catFilter = uiState.allianceCategoryFilter || 'ALL';
     const categories = Engine.ALLIANCE_CATEGORIES_V210 || {};
@@ -50916,7 +50988,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
         <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-4 space-y-3 text-xs">
           <div class="flex flex-wrap justify-between items-center gap-2">
             <h3 class="text-sm font-bold text-white">📊 ตารางเปรียบเทียบธนาคารกลาง สกุลเงิน อัตราดอกเบี้ย ทุนสำรอง และหนี้สาธารณะทั่วโลก (${filteredStates.length} ประเทศ)</h3>
-            <input id="inpFinanceStateSearch" type="text" value="${uiState.financeSearch || ''}" placeholder="🔍 ค้นหาประเทศ / สกุลเงิน / ธนาคารกลาง..." class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white w-64" />
+            <input id="inpFinanceStateSearch" type="text" value="${escapeAttr(uiState.financeSearch || '')}" placeholder="🔍 ค้นหาประเทศ / สกุลเงิน / ธนาคารกลาง..." class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white w-64" />
           </div>
           <div class="overflow-x-auto max-h-[420px] overflow-y-auto">
             <table class="w-full text-left border-collapse">
@@ -51027,15 +51099,14 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
       date: world.dateString || '2026-01-01',
       year: world.year || 2026,
       category,
-      stateId: stateId || 'TH',
+      stateId: stateId || null,
       secondStateId: secondStateId || null,
       headline: headline || `แฟ้มวิเคราะห์เจาะลึก (${category})`,
       text: rawText || headline || 'รายงานวิเคราะห์สถานการณ์เชิงลึก',
-      rawText: rawText || headline || 'รายงานวิเคราะห์สถานการณ์เชิงลึก'
+      rawText: rawText || headline || 'รายงานวิเคราะห์สถานการณ์เชิงลึก',
+      _ephemeral: true
     };
-    world.chronicle.unshift(synEv);
-    if (Engine.enrichChronicleEventV220) Engine.enrichChronicleEventV220(world, synEv);
-    openChronicleDeepReportModalV220(synEv.id);
+    openChronicleDeepReportModalV220(synEv);
   }
 
   function renderSummitWindow() {
@@ -51713,7 +51784,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
               <h3 class="text-sm font-bold text-white">🌍 ตารางสภานิติบัญญัติ ระบอบการปกครอง การร่างกฎหมาย และนโยบายของทุกประเทศทั่วโลก (${filteredStates.length} ประเทศ)</h3>
               <p class="text-[11px] text-slate-400">คลิกที่ประเทศเพื่อเลือก หรือกดปุ่ม <b>"📖 เจาะลึก"</b> เพื่ออ่านแฟ้มวิเคราะห์ 3 มุมมองของกฎหมายและนโยบายในประเทศนั้น</p>
             </div>
-            <input id="inpLegislationGlobalSearch" type="text" value="${uiState.legislationSearch || ''}" placeholder="🔍 ค้นหาประเทศ / ระบอบ / ชื่อกฎหมาย..." class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white w-64" />
+            <input id="inpLegislationGlobalSearch" type="text" value="${escapeAttr(uiState.legislationSearch || '')}" placeholder="🔍 ค้นหาประเทศ / ระบอบ / ชื่อกฎหมาย..." class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white w-64" />
           </div>
           <div class="overflow-x-auto max-h-[460px] overflow-y-auto">
             <table class="w-full text-left border-collapse">
@@ -52305,6 +52376,8 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
     }
     if (!rep) return;
 
+    const isEphemeral = Boolean(evOrId && typeof evOrId === 'object' && evOrId._ephemeral);
+    const modalSource = (evOrId && typeof evOrId === 'object') ? evOrId : rep.id;
     uiState.activeChronReportId = rep.id;
     if (preferredMode && preferredMode !== 'combat' && preferredMode !== 'all') {
       uiState.chronReportPerspective = preferredMode;
@@ -52325,7 +52398,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
     modal.classList.remove('hidden');
 
     const renderModalInner = () => {
-      const currentRep = Engine.getChronicleDeepReportV220(world, uiState.activeChronReportId);
+      const currentRep = isEphemeral ? rep : (Engine.getChronicleDeepReportV220(world, modalSource) || rep);
       modal.innerHTML = `
         <div class="w-full max-w-5xl bg-slate-900 border-2 border-sky-500/60 rounded-2xl shadow-2xl overflow-hidden my-2 sm:my-6">
           <!-- Sticky Modal Top Bar -->
@@ -52335,9 +52408,9 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
               <span class="text-xs text-slate-300 truncate hidden sm:inline">${currentRep ? currentRep.headline : ''}</span>
             </div>
             <div class="flex items-center gap-1.5">
-              <button type="button" id="btnOpenChronReportAsEntityPage" class="px-2.5 py-1 rounded-lg bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/40 text-xs font-bold transition">
+              ${isEphemeral ? '' : `<button type="button" id="btnOpenChronReportAsEntityPage" class="px-2.5 py-1 rounded-lg bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/40 text-xs font-bold transition">
                 📄 เปิดเป็นหน้าแฟ้มหลัก (Entity Page)
-              </button>
+              </button>`}
               <button type="button" id="btnCloseChronReportModal" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition">
                 ✕ ปิดหน้าต่างอ่าน
               </button>
@@ -53532,7 +53605,7 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
     const activeTab = uiState.npcProfileTabV270 || 'actions';
     const actionLogs = Array.isArray(n.actionLogV270) ? n.actionLogV270.slice(0, 20) : [];
     const myComps = (world.companies || []).filter((c) => c && !c.bankruptV270 && (c.founderId === n.id || c.ceoId === n.id || (c.ownersV270 || []).some((o) => o.npcId === n.id)));
-    const lp = n.lifePathV270 || (typeof Engine.decideLifePathV270 === 'function' ? Engine.decideLifePathV270(world, n, null, { silent: true }) : null);
+    const lp = n.lifePathV270 || (typeof Engine.decideLifePathV270 === 'function' ? Engine.decideLifePathV270(world, n, null, { silent: true, readOnly: true }) : null);
     const parentIds = n.parentIds || n.kinV250?.parentIds || [];
     const childIds = n.kinV250?.childrenIds || [];
 
@@ -54871,17 +54944,29 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
 
     document.getElementById('btnSaveWorldJson')?.addEventListener('click', () => {
       const json = Engine.serializeWorldForSave(world);
+      let slotSaved = false;
+      let slotErr = null;
       try {
         localStorage.setItem('WORLD2026_V1_17_17_SAVE', json);
-      } catch (err) {}
+        slotSaved = true;
+      } catch (err) {
+        slotErr = err;
+        console.warn('[World2026UI] localStorage save failed:', err);
+      }
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `World2026_v1_18_0_Save_${world.dateString}.json`;
+      a.download = `World2026_v${String(Engine.VERSION || '2.7.2').replace(/\./g, '_')}_Save_${world.dateString}.json`;
       a.click();
-      URL.revokeObjectURL(url);
-      showToast(`💾 บันทึกไฟล์ Save (${(json.length / 1024).toFixed(1)} KB) เรียบร้อยแล้ว`);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      const kb = (json.length / 1024).toFixed(1);
+      if (slotSaved) {
+        showToast(`💾 บันทึกไฟล์ Save (${kb} KB) ลงเบราว์เซอร์และดาวน์โหลดแล้ว`);
+      } else {
+        const reason = slotErr?.name === 'QuotaExceededError' ? 'พื้นที่ localStorage เต็ม (เกิน 5MB)' : (slotErr?.message || 'Storage Error');
+        showToast(`⚠️ บันทึกในเบราว์เซอร์ไม่สำเร็จ (${reason}) — ดาวน์โหลดไฟล์ .json (${kb} KB) สำรองให้แล้ว`);
+      }
     });
 
     document.getElementById('btnLoadWorldSlot')?.addEventListener('click', () => {
@@ -54896,7 +54981,8 @@ window.W26_GEO={"W":7200,"H":3606,"proj":{"K":20.0,"Y0":2.0016178935776012,"SC":
         renderAll();
         showToast(`📂 โหลดข้อมูลโลกวันที่ ${world.dateString} สำเร็จ!`);
       } catch (err) {
-        showToast('⚠️ ไม่สามารถอ่านข้อมูล Save ได้');
+        console.error('[World2026UI] Load save failed:', err);
+        showToast(`⚠️ ไม่สามารถอ่านข้อมูล Save ได้: ${err?.message || 'JSON Error'}`);
       }
     });
 
