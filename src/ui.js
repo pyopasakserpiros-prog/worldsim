@@ -4,6 +4,12 @@
 (function () {
   'use strict';
 
+  const clamp = (v, lo, hi) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : lo;
+  };
+  const MAIN_TABS = ['entity', 'map', 'states', 'cities', 'npcs', 'military', 'wars', 'alliances', 'finance', 'summit', 'legislation', 'shadow', 'kin', 'parties', 'needs', 'founders', 'nextgen', 'watchlist', 'observer', 'edit', 'logistics', 'chronicle', 'benchmark', 'world'];
+
   const Engine = window.World2026Engine;
   let world = Engine.createInitialWorld(202611717);
   let simInterval = null;
@@ -375,8 +381,7 @@
 
   function switchMainTab(tab) {
     uiState.mainTab = tab;
-    const allTabs = ['entity', 'map', 'states', 'cities', 'npcs', 'military', 'wars', 'alliances', 'finance', 'summit', 'legislation', 'shadow', 'kin', 'parties', 'needs', 'founders', 'nextgen', 'watchlist', 'observer', 'edit', 'logistics', 'chronicle', 'benchmark', 'world'];
-    allTabs.forEach((t) => {
+    MAIN_TABS.forEach((t) => {
       const sec = document.getElementById(`view_${t}`);
       const btn = document.getElementById(`nav_${t}`);
       if (sec) sec.classList.toggle('hidden', t !== tab);
@@ -5625,32 +5630,132 @@
     });
   }
 
+  let _benchRunning = false;
+  let _benchCancel = false;
+
   function renderBenchmarkView() {
     const tbody = document.getElementById('benchmarkTableBody');
     if (!tbody || tbody.children.length > 0) return;
-    populateBenchmarkRows([30, 90, 180, 360]);
+    tbody.innerHTML = `
+      <tr class="border-b border-slate-800 text-xs text-slate-300">
+        <td colspan="9" class="py-4 px-3 text-center">
+          <div class="mb-2">กดปุ่มด้านบนเพื่อเริ่มรันทดสอบความเร็วแบบ Async (ไม่ค้างหน้าจอ) หรือเลือกทดสอบช่วงสั้น</div>
+          <button type="button" id="btnRunQuickBenchmarkUI" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold">⚡ รันทดสอบแบบเร็ว (30d / 90d / 180d / 360d)</button>
+        </td>
+      </tr>`;
+    document.getElementById('btnRunQuickBenchmarkUI')?.addEventListener('click', () => {
+      populateBenchmarkRows([30, 90, 180, 360]);
+    });
   }
 
-  function populateBenchmarkRows(horizons) {
+  function formatBenchmarkRowHtml(r) {
+    return `
+      <tr class="border-b border-slate-800 text-xs">
+        <td class="py-2 px-3 font-bold text-white">${r.label}</td>
+        <td class="py-2 px-2 text-emerald-400 font-bold">${r.elapsedMs} ms</td>
+        <td class="py-2 px-2 text-slate-400">${r.v16BaselineMs} ms (${r.speedupFactor})</td>
+        <td class="py-2 px-2 text-sky-300">${r.activeNPCs} (Rec: ${r.totalNPCRecords})</td>
+        <td class="py-2 px-2">${(Number(r.decisions) || 0).toLocaleString()}</td>
+        <td class="py-2 px-2">${(Number(r.militaryCognition) || 0).toLocaleString()} / ${(Number(r.logisticsCognition) || 0).toLocaleString()}</td>
+        <td class="py-2 px-2">${(Number(r.politicalCognition) || 0).toLocaleString()} / ${(Number(r.adminCognition) || 0).toLocaleString()}</td>
+        <td class="py-2 px-2 text-amber-300 font-bold">${r.convoysDispatched} Convoys / ${r.carrierSorties} Sorties</td>
+        <td class="py-2 px-2 text-emerald-300">${r.saveSizeKB} KB (-${r.cognitiveCallReductionPct}% calls)</td>
+      </tr>`;
+  }
+
+  function populateBenchmarkRows(horizons, onDone) {
     const tbody = document.getElementById('benchmarkTableBody');
     if (!tbody) return;
-    const rows = Engine.runBenchmarkSuite(horizons);
-    tbody.innerHTML = rows
-      .map(
-        (r) => `
-        <tr class="border-b border-slate-800 text-xs">
-          <td class="py-2 px-3 font-bold text-white">${r.label}</td>
-          <td class="py-2 px-2 text-emerald-400 font-bold">${r.elapsedMs} ms</td>
-          <td class="py-2 px-2 text-slate-400">${r.v16BaselineMs} ms (${r.speedupFactor})</td>
-          <td class="py-2 px-2 text-sky-300">${r.activeNPCs} (Rec: ${r.totalNPCRecords})</td>
-          <td class="py-2 px-2">${r.decisions.toLocaleString()}</td>
-          <td class="py-2 px-2">${r.militaryCognition.toLocaleString()} / ${r.logisticsCognition.toLocaleString()}</td>
-          <td class="py-2 px-2">${r.politicalCognition.toLocaleString()} / ${r.adminCognition.toLocaleString()}</td>
-          <td class="py-2 px-2 text-amber-300 font-bold">${r.convoysDispatched} Convoys / ${r.carrierSorties} Sorties</td>
-          <td class="py-2 px-2 text-emerald-300">${r.saveSizeKB} KB (-${r.cognitiveCallReductionPct}% calls)</td>
-        </tr>`
-      )
-      .join('');
+    if (_benchRunning) {
+      _benchCancel = true;
+      showToast('⏹️ กำลังยกเลิกการรัน Benchmark รอบปัจจุบัน...');
+      return;
+    }
+    _benchRunning = true;
+    _benchCancel = false;
+    const btnFull = document.getElementById('btnRunFullBenchmarkUI');
+    const prevBtnText = btnFull ? btnFull.textContent : '';
+    if (btnFull) btnFull.textContent = '⏹️ ยกเลิกการทดสอบ Benchmark (กำลังรัน...)';
+
+    tbody.innerHTML = `<tr id="benchStatusRow" class="border-b border-slate-800 text-xs text-amber-300"><td colspan="9" class="py-2 px-3">⏳ กำลังเตรียมจำลอง Benchmark แบบแบ่งจังหวะ...</td></tr>`;
+
+    const list = Array.isArray(horizons) && horizons.length > 0 ? horizons : [30, 90, 180, 360];
+    let hIdx = 0;
+
+    const finishAll = (cancelled) => {
+      _benchRunning = false;
+      _benchCancel = false;
+      if (btnFull && prevBtnText) btnFull.textContent = prevBtnText;
+      document.getElementById('benchStatusRow')?.remove();
+      if (!cancelled && typeof onDone === 'function') onDone();
+    };
+
+    const runNextHorizon = () => {
+      try {
+        if (_benchCancel || hIdx >= list.length) {
+          finishAll(_benchCancel);
+          return;
+        }
+        const days = list[hIdx++];
+        const w = Engine.createInitialWorld(202611717 + days);
+        const rng = new Engine.SeededRNG(202611717 + days);
+        const tStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+        let d = 0;
+        const CHUNK = 30;
+
+        const stepChunk = () => {
+          try {
+            if (_benchCancel) {
+              finishAll(true);
+              return;
+            }
+            const end = Math.min(days, d + CHUNK);
+            for (; d < end; d++) Engine.stepDay(w, rng);
+            const statusRow = document.getElementById('benchStatusRow');
+            if (statusRow) statusRow.firstElementChild.textContent = `⏳ กำลังจำลอง ${days} วัน: ${d}/${days} วัน...`;
+            if (d < days) {
+              setTimeout(stepChunk, 0);
+            } else {
+              const elapsedMs = +(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - tStart)).toFixed(2);
+              const saveKB = +(Engine.serializeWorldForSave(w).length / 1024).toFixed(1);
+              const activeNPCs = Object.values(w.npcs || {}).filter((n) => n && n.alive && !n.retired).length;
+              const baselineMs = Math.round(days * 16.5);
+              const speedupFactor = (baselineMs / Math.max(1, elapsedMs)).toFixed(2) + 'x';
+              const row = {
+                days,
+                label: days >= 365 ? `${(days / 365).toFixed(0)} ปี (${days} วัน)` : `${days} วัน`,
+                elapsedMs,
+                v16BaselineMs: baselineMs,
+                speedupFactor,
+                activeNPCs,
+                totalNPCRecords: Object.keys(w.npcs || {}).length,
+                decisions: w.metrics?.npcDecisions || 0,
+                militaryCognition: w.metrics?.militaryDecisions || 0,
+                logisticsCognition: w.metrics?.logisticsDecisions || 0,
+                politicalCognition: w.metrics?.politicalDecisions || 0,
+                adminCognition: w.metrics?.adminDecisions || 0,
+                convoysDispatched: w.metrics?.convoysDispatched || 0,
+                carrierSorties: w.metrics?.carrierSorties || 0,
+                saveSizeKB: saveKB,
+                cognitiveCallReductionPct: w.metrics?.npcDecisions ? Math.min(92, Math.round((1 - (w.metrics.npcDecisions / Math.max(1, days * activeNPCs))) * 100)) : 80
+              };
+              const sr = document.getElementById('benchStatusRow');
+              if (sr) sr.insertAdjacentHTML('beforebegin', formatBenchmarkRowHtml(row));
+              else tbody.insertAdjacentHTML('beforeend', formatBenchmarkRowHtml(row));
+              setTimeout(runNextHorizon, 0);
+            }
+          } catch (err) {
+            console.error('[World2026UI] Benchmark chunk failed:', err);
+            finishAll(true);
+          }
+        };
+        setTimeout(stepChunk, 0);
+      } catch (err) {
+        console.error('[World2026UI] Benchmark start failed:', err);
+        finishAll(true);
+      }
+    };
+    setTimeout(runNextHorizon, 0);
   }
 
 
@@ -6543,20 +6648,20 @@
               <div>ค่ายทหารในควบคุม: ${camps.map((c) => entLink(`camp:${c.id}`, c.name)).join(', ') || '-'}</div>
             </div>
             <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 grid grid-cols-2 gap-2 text-center">
-              <div class="bg-slate-900 p-2 rounded"><div class="text-[10px] text-slate-400">กำลังพลประจำการ / สำรอง</div><div class="font-bold text-white">${ar.troops.toLocaleString()} / ${ar.reserveTroops.toLocaleString()}</div></div>
-              <div class="bg-slate-900 p-2 rounded"><div class="text-[10px] text-slate-400">Readiness / Morale</div><div class="font-bold text-emerald-400">${ar.readiness}% / ${ar.morale}%</div></div>
-              <div class="bg-slate-900 p-2 rounded"><div class="text-[10px] text-slate-400">Experience / Training</div><div class="font-bold text-sky-300">${ar.experience}% / ${ar.training}%</div></div>
-              <div class="bg-slate-900 p-2 rounded"><div class="text-[10px] text-slate-400">Maintenance / Medical</div><div class="font-bold text-amber-300">${ar.maintenance}% / ${ar.medicalSupport}%</div></div>
-              <div class="bg-slate-900 p-2 rounded"><div class="text-[10px] text-slate-400">Tanks / APC-IFV</div><div class="font-bold text-white">${ar.equipmentSummary.tanks} / ${ar.equipmentSummary.apcs}</div></div>
-              <div class="bg-slate-900 p-2 rounded"><div class="text-[10px] text-slate-400">Artillery / SAM / Air</div><div class="font-bold text-rose-300">${ar.equipmentSummary.artillery} / ${ar.equipmentSummary.airDefense} / ${ar.equipmentSummary.aircraft}</div></div>
+              <div class="bg-slate-900 p-2 rounded"><div class="text-[10px] text-slate-400">กำลังพลประจำการ / สำรอง</div><div class="font-bold text-white">${(Number(ar.troops) || 0).toLocaleString()} / ${(Number(ar.reserveTroops) || 0).toLocaleString()}</div></div>
+              <div class="bg-slate-900 p-2 rounded"><div class="text-[10px] text-slate-400">Readiness / Morale</div><div class="font-bold text-emerald-400">${ar.readiness ?? 90}% / ${ar.morale ?? 85}%</div></div>
+              <div class="bg-slate-900 p-2 rounded"><div class="text-[10px] text-slate-400">Experience / Training</div><div class="font-bold text-sky-300">${ar.experience ?? 80}% / ${ar.training ?? 85}%</div></div>
+              <div class="bg-slate-900 p-2 rounded"><div class="text-[10px] text-slate-400">Maintenance / Medical</div><div class="font-bold text-amber-300">${ar.maintenance ?? 90}% / ${ar.medicalSupport ?? 88}%</div></div>
+              <div class="bg-slate-900 p-2 rounded"><div class="text-[10px] text-slate-400">Tanks / APC-IFV</div><div class="font-bold text-white">${ar.equipmentSummary?.tanks ?? 0} / ${ar.equipmentSummary?.apcs ?? 0}</div></div>
+              <div class="bg-slate-900 p-2 rounded"><div class="text-[10px] text-slate-400">Artillery / SAM / Air</div><div class="font-bold text-rose-300">${ar.equipmentSummary?.artillery ?? 0} / ${ar.equipmentSummary?.airDefense ?? 0} / ${ar.equipmentSummary?.aircraft ?? 0}</div></div>
             </div>
             <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
               <div class="font-bold text-sky-300 border-b border-slate-800 pb-1">⚔️ ภารกิจ ยุทธการ และสถานะปัจจุบัน</div>
-              <div>สถานะวางกำลัง: <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">${ar.deploymentStatus}</span></div>
-              <div>ภารกิจปัจจุบัน (Current Mission): <b class="text-white">${ar.currentMission}</b></div>
-              <div>ยุทธการ (Operation): <b class="text-amber-300">${ar.currentOperation}</b></div>
+              <div>สถานะวางกำลัง: <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">${ar.deploymentStatus || '-'}</span></div>
+              <div>ภารกิจปัจจุบัน (Current Mission): <b class="text-white">${ar.currentMission || '-'}</b></div>
+              <div>ยุทธการ (Operation): <b class="text-amber-300">${ar.currentOperation || '-'}</b></div>
               <div>สงครามที่เกี่ยวข้อง: ${ar.currentWarId ? entLink(`war:${ar.currentWarId}`, world.wars.find((w) => w.id === ar.currentWarId)?.name || ar.currentWarId, 'text-rose-400 font-bold underline') : '<span class="text-slate-400">ไม่ได้อยู่ในภาวะสงคราม</span>'}</div>
-              <div>เชื้อเพลิง: <b>${ar.logisticsSummary.fuel.toLocaleString()} ตัน</b> • กระสุน: <b>${ar.logisticsSummary.ammo.toLocaleString()} ตัน</b></div>
+              <div>เชื้อเพลิง: <b>${(Number(ar.logisticsSummary?.fuel) || 0).toLocaleString()} ตัน</b> • กระสุน: <b>${(Number(ar.logisticsSummary?.ammo) || 0).toLocaleString()} ตัน</b></div>
             </div>
           </div>
         `;
@@ -6574,11 +6679,11 @@
                 <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
                   <div class="flex justify-between items-center">
                     ${entLink(`unit:${u.id}`, `🚩 ${u.name}`, 'text-sm font-bold text-sky-400 hover:underline')}
-                    <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">${u.troops.toLocaleString()} นาย</span>
+                    <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">${(Number(u.troops) || 0).toLocaleString()} นาย</span>
                   </div>
-                  <div class="text-slate-400">สังกัด: <b>${u.corpsName}</b> • ค่ายที่ตั้ง: ${entLink(`camp:${u.campId}`, world.camps[u.campId]?.name || u.campId)}</div>
+                  <div class="text-slate-400">สังกัด: <b>${u.corpsName || '-'}</b> • ค่ายที่ตั้ง: ${entLink(`camp:${u.campId}`, world.camps[u.campId]?.name || u.campId)}</div>
                   <div class="text-slate-300">ผบ.หน่วย: ${u.commanderId && world.npcs[u.commanderId] ? entLink(`person:${u.commanderId}`, world.npcs[u.commanderId].name) : '-'} • ยุทโธปกรณ์: ${entLink(`equipment:${u.primaryModelId}`, u.primaryModelId)} + ${entLink(`equipment:${u.secondaryModelId}`, u.secondaryModelId)}</div>
-                  <div class="text-[11px] text-slate-400">หน่วยรอง: ${u.regimentsCount} กรม (${u.brigades.join(', ')}) • ${u.battalionsCount} กองพัน • ${u.companiesCount} กองร้อย • ${u.platoonsCount} หมวด • ${u.squadsCount} หมู่</div>
+                  <div class="text-[11px] text-slate-400">หน่วยรอง: ${u.regimentsCount ?? 3} กรม (${(u.brigades || []).join(', ')}) • ${u.battalionsCount ?? 9} กองพัน • ${u.companiesCount ?? 27} กองร้อย • ${u.platoonsCount ?? 81} หมวด • ${u.squadsCount ?? 243} หมู่</div>
                 </div>
               `).join('')}
             </div>
@@ -7245,7 +7350,7 @@
               <div>ผู้บัญชาการรบ: ${cmdA ? entLink(`person:${cmdA.id}`, `🎖️ ${cmdA.name}`) : '-'}</div>
               <div>กองทัพที่เข้าร่วม: ${armyA ? entLink(`army:${armyA.id}`, armyA.name) : '-'}</div>
               <div>กองพล/หน่วยหลัก: ${unitA ? entLink(`unit:${unitA.id}`, unitA.name) : '-'}</div>
-              <div>กำลังพลเข้าร่วม: <b>${b.troopsCommitted.attacker.toLocaleString()} นาย</b> • ยุทโธปกรณ์หลัก: ${entLink(`equipment:${b.equipmentCommitted.attackerModel}`, b.equipmentCommitted.attackerModel)} & ${entLink(`aircraft:${b.equipmentCommitted.attackerAirModel}`, b.equipmentCommitted.attackerAirModel)}</div>
+              <div>กำลังพลเข้าร่วม: <b>${(Number(b.troopsCommitted?.attacker) || 0).toLocaleString()} นาย</b> • ยุทโธปกรณ์หลัก: ${entLink(`equipment:${b.equipmentCommitted?.attackerModel}`, b.equipmentCommitted?.attackerModel || '-')} & ${entLink(`aircraft:${b.equipmentCommitted?.attackerAirModel}`, b.equipmentCommitted?.attackerAirModel || '-')}</div>
               <div class="bg-slate-900 p-2.5 rounded border border-slate-800 space-y-1">
                 <div class="font-bold text-rose-300">ความสูญเสียฝ่ายโจมตี (Casualties & Equipment Losses):</div>
                 <div>เสียชีวิต (KIA): <b>${b.casualties.attacker.kia.toLocaleString()}</b> • บาดเจ็บ (Wounded): <b>${b.casualties.attacker.wounded.toLocaleString()}</b> • สูญหาย (Missing): <b>${b.casualties.attacker.missing}</b> • ถูกจับ (Captured): <b>${b.casualties.attacker.captured}</b></div>
@@ -7259,7 +7364,7 @@
               <div>ผู้บัญชาการป้องกัน: ${cmdB ? entLink(`person:${cmdB.id}`, `🎖️ ${cmdB.name}`) : '-'}</div>
               <div>กองทัพที่เข้าร่วม: ${armyB ? entLink(`army:${armyB.id}`, armyB.name) : '-'}</div>
               <div>กองพล/หน่วยหลัก: ${unitB ? entLink(`unit:${unitB.id}`, unitB.name) : '-'}</div>
-              <div>กำลังพลเข้าร่วม: <b>${b.troopsCommitted.defender.toLocaleString()} นาย</b> • ยุทโธปกรณ์หลัก: ${entLink(`equipment:${b.equipmentCommitted.defenderModel}`, b.equipmentCommitted.defenderModel)} & ${entLink(`aircraft:${b.equipmentCommitted.defenderAirModel}`, b.equipmentCommitted.defenderAirModel)}</div>
+              <div>กำลังพลเข้าร่วม: <b>${(Number(b.troopsCommitted?.defender) || 0).toLocaleString()} นาย</b> • ยุทโธปกรณ์หลัก: ${entLink(`equipment:${b.equipmentCommitted?.defenderModel}`, b.equipmentCommitted?.defenderModel || '-')} & ${entLink(`aircraft:${b.equipmentCommitted?.defenderAirModel}`, b.equipmentCommitted?.defenderAirModel || '-')}</div>
               <div class="bg-slate-900 p-2.5 rounded border border-slate-800 space-y-1">
                 <div class="font-bold text-rose-300">ความสูญเสียฝ่ายป้องกัน (Casualties & Equipment Losses):</div>
                 <div>เสียชีวิต (KIA): <b>${b.casualties.defender.kia.toLocaleString()}</b> • บาดเจ็บ (Wounded): <b>${b.casualties.defender.wounded.toLocaleString()}</b> • สูญหาย (Missing): <b>${b.casualties.defender.missing}</b> • ถูกจับ (Captured): <b>${b.casualties.defender.captured}</b></div>
@@ -7655,6 +7760,7 @@
     if (resolved.type === 'army') {
       const ar = resolved.data;
       document.getElementById('btnSaveInlineArmy')?.addEventListener('click', () => {
+        ar.playerEdited = true;
         ar.troops = Math.max(500, Number(document.getElementById('inpInlineArmyTroops').value) || ar.troops);
         ar.readiness = Math.min(100, Math.max(10, Number(document.getElementById('inpInlineArmyReadiness').value) || 90));
         ar.morale = Math.min(100, Math.max(10, Number(document.getElementById('inpInlineArmyMorale').value) || 85));
@@ -7745,10 +7851,10 @@
               </div>
               <div class="text-slate-400">รัฐ: ${st ? entLink(`state:${st.id}`, `${st.flag || ''} ${st.name}`) : ar.stateId} • ผบ.: ${cmd ? entLink(`person:${cmd.id}`, cmd.name) : '-'}</div>
               <div class="grid grid-cols-4 gap-1.5 text-center bg-slate-900 p-2 rounded">
-                <div><div class="text-[10px] text-slate-400">กำลังพล</div><div class="font-bold text-white">${ar.troops.toLocaleString()}</div></div>
-                <div><div class="text-[10px] text-slate-400">กองหนุน</div><div class="font-bold text-emerald-300">${ar.reserveTroops.toLocaleString()}</div></div>
-                <div><div class="text-[10px] text-slate-400">รถถัง/ปืนใหญ่</div><div class="font-bold text-sky-300">${ar.equipmentSummary.tanks}/${ar.equipmentSummary.artillery}</div></div>
-                <div><div class="text-[10px] text-slate-400">Morale/Train</div><div class="font-bold text-amber-300">${ar.morale}%/${ar.training}%</div></div>
+                <div><div class="text-[10px] text-slate-400">กำลังพล</div><div class="font-bold text-white">${(Number(ar.troops) || 0).toLocaleString()}</div></div>
+                <div><div class="text-[10px] text-slate-400">กองหนุน</div><div class="font-bold text-emerald-300">${(Number(ar.reserveTroops) || 0).toLocaleString()}</div></div>
+                <div><div class="text-[10px] text-slate-400">รถถัง/ปืนใหญ่</div><div class="font-bold text-sky-300">${ar.equipmentSummary?.tanks ?? 0}/${ar.equipmentSummary?.artillery ?? 0}</div></div>
+                <div><div class="text-[10px] text-slate-400">Morale/Train</div><div class="font-bold text-amber-300">${ar.morale ?? 85}%/${ar.training ?? 85}%</div></div>
               </div>
               <div class="text-[11px] text-slate-300">ค่ายในสังกัด: ${ar.campIds.map((cId) => world.camps[cId] ? entLink(`camp:${cId}`, world.camps[cId].name) : '').join(', ')}</div>
             </div>`;
@@ -9626,7 +9732,7 @@
               <div class="space-y-1 text-[11px] sm:text-xs">
                 <div>🎖️ ผู้บัญชาการรบ: ${atk.commanderId ? entLink(`person:${atk.commanderId}`, atk.commanderName) : `<b>${atk.commanderName}</b>`} <span class="text-slate-400 text-[10px]">(${atk.commanderStats})</span></div>
                 <div>🪖 กองทัพ/กองพลหลัก: ${atk.armyId ? entLink(`army:${atk.armyId}`, atk.armyName) : atk.armyName} • ${atk.unitId ? entLink(`unit:${atk.unitId}`, atk.unitName) : atk.unitName}</div>
-                <div>👥 กำลังพลที่เข้าร่วมรบ: <b class="text-white">${atk.troopsCommitted.toLocaleString()} นาย</b></div>
+                <div>👥 กำลังพลที่เข้าร่วมรบ: <b class="text-white">${(Number(atk.troopsCommitted) || 0).toLocaleString()} นาย</b></div>
                 <div>🛡️ ยุทโธปกรณ์หลัก: รถถัง ${entLink(`equipment:${atk.primaryTank}`, atk.primaryTank)} • เครื่องบินขับไล่ ${entLink(`aircraft:${atk.primaryFighter}`, atk.primaryFighter)} (${atk.airSorties} sorties)</div>
                 ${atk.carrierName ? `<div>⚓ กองเรือบรรทุกเครื่องบิน: ${entLink(`carrier:${atk.carrierId}`, atk.carrierName)}</div>` : ''}
               </div>
@@ -9656,7 +9762,7 @@
               <div class="space-y-1 text-[11px] sm:text-xs">
                 <div>🎖️ ผู้บัญชาการป้องกัน: ${def.commanderId ? entLink(`person:${def.commanderId}`, def.commanderName) : `<b>${def.commanderName}</b>`} <span class="text-slate-400 text-[10px]">(${def.commanderStats})</span></div>
                 <div>🪖 กองทัพ/กองพลหลัก: ${def.armyId ? entLink(`army:${def.armyId}`, def.armyName) : def.armyName} • ${def.unitId ? entLink(`unit:${def.unitId}`, def.unitName) : def.unitName}</div>
-                <div>👥 กำลังพลที่เข้าร่วมรบ: <b class="text-white">${def.troopsCommitted.toLocaleString()} นาย</b></div>
+                <div>👥 กำลังพลที่เข้าร่วมรบ: <b class="text-white">${(Number(def.troopsCommitted) || 0).toLocaleString()} นาย</b></div>
                 <div>🛡️ ยุทโธปกรณ์หลัก: รถถัง ${entLink(`equipment:${def.primaryTank}`, def.primaryTank)} • เครื่องบินขับไล่ ${entLink(`aircraft:${def.primaryFighter}`, def.primaryFighter)} (${def.airSorties} sorties)</div>
                 ${def.carrierName ? `<div>⚓ กองเรือบรรทุกเครื่องบิน: ${entLink(`carrier:${def.carrierId}`, def.carrierName)}</div>` : ''}
               </div>
@@ -9837,7 +9943,14 @@
 
   function openChronicleDeepReportModalV220(evOrId, preferredMode = 'ALL') {
     if (!Engine.getChronicleDeepReportV220) return;
-    const rep = Engine.getChronicleDeepReportV220(world, evOrId);
+    let rep = null;
+    try {
+      rep = Engine.getChronicleDeepReportV220(world, evOrId);
+    } catch (err) {
+      console.error('[World2026UI] getChronicleDeepReportV220 failed:', err);
+      showToast('⚠️ ไม่สามารถเปิดแฟ้มรายงานเชิงลึกได้ในขณะนี้');
+      return;
+    }
     if (!rep) return;
 
     uiState.activeChronReportId = rep.id;
@@ -12371,17 +12484,17 @@
       document.getElementById('topSysDropdown')?.classList.toggle('hidden');
     });
 
-    ['entity', 'map', 'states', 'cities', 'npcs', 'military', 'wars', 'alliances', 'finance', 'summit', 'legislation', 'shadow', 'kin', 'parties', 'watchlist', 'observer', 'edit', 'logistics', 'chronicle', 'benchmark', 'world'].forEach((tab) => {
-      document.querySelectorAll('[data-chron-cat]').forEach((b) => {
-        b.addEventListener('click', () => {
-          uiState.chronicleFilter = b.getAttribute('data-chron-cat');
-          renderChronicleView();
-        });
-      });
-      document.getElementById('inpChronicleSearch')?.addEventListener('input', (e) => {
-        uiState.chronicleSearch = e.target.value;
+    document.querySelectorAll('[data-chron-cat]').forEach((b) => {
+      b.addEventListener('click', () => {
+        uiState.chronicleFilter = b.getAttribute('data-chron-cat');
         renderChronicleView();
       });
+    });
+    document.getElementById('inpChronicleSearch')?.addEventListener('input', (e) => {
+      uiState.chronicleSearch = e.target.value;
+      renderChronicleView();
+    });
+    MAIN_TABS.forEach((tab) => {
       document.getElementById(`nav_${tab}`)?.addEventListener('click', () => switchMainTab(tab));
     });
 
@@ -12436,8 +12549,9 @@
     });
 
     document.getElementById('btnRunFullBenchmarkUI')?.addEventListener('click', () => {
-      populateBenchmarkRows([30, 90, 180, 360, 1825]);
-      showToast('📊 รันการทดสอบ Benchmark ถึง 5 ปี (1,825 วัน) เสร็จสมบูรณ์!');
+      populateBenchmarkRows([30, 90, 180, 360, 1825], () => {
+        showToast('📊 รันการทดสอบ Benchmark ถึง 5 ปี (1,825 วัน) เสร็จสมบูรณ์!');
+      });
     });
 
     renderAll();
