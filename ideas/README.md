@@ -76,6 +76,20 @@
 | G4 | แดชบอร์ดเทียบสองประเทศ / สองบุคคล | ผู้สังเกตการณ์ | ต่ำ | 💡 |
 | G5 | บันทึกส่วนตัวของตัวละคร (NPC Diary) | ผู้สังเกตการณ์ | ต่ำ | 💡 |
 
+### ชุดไอเดียวิสัยทัศน์จาก Deep Audit v2.7.1 (`docs/audit_v271/wave7_new_ideas_vision/`)
+
+| รหัส | ไฟล์ | หัวข้อ | สถานะ |
+| :--- | :--- | :--- | :---: |
+| W7-01 | [IDEA_01_shadow_fleets_chokepoint_insurance_ecology.md](../docs/audit_v271/wave7_new_ideas_vision/IDEA_01_shadow_fleets_chokepoint_insurance_ecology.md) | Shadow Fleets, Chokepoint & Insurance Ecology | 💡 |
+| W7-02 | [IDEA_02_epistemic_ecosystems_cognitive_fragmentation.md](../docs/audit_v271/wave7_new_ideas_vision/IDEA_02_epistemic_ecosystems_cognitive_fragmentation.md) | Epistemic Ecosystems & Cognitive Fragmentation | 💡 |
+| W7-03 | [IDEA_03_diaspora_empires_brain_drain_remittance_corridors.md](../docs/audit_v271/wave7_new_ideas_vision/IDEA_03_diaspora_empires_brain_drain_remittance_corridors.md) | Diaspora Empires, Brain Drain & Remittance Corridors | 💡 |
+| W7-04 | [IDEA_04_transboundary_water_basins_climate_insurance_collapse.md](../docs/audit_v271/wave7_new_ideas_vision/IDEA_04_transboundary_water_basins_climate_insurance_collapse.md) | Transboundary Water Basins & Climate Insurance Collapse | 💡 |
+| W7-05 | [IDEA_05_sovereign_compute_cartels_grid_diplomacy.md](../docs/audit_v271/wave7_new_ideas_vision/IDEA_05_sovereign_compute_cartels_grid_diplomacy.md) | Sovereign Compute Cartels & Grid Diplomacy | 💡 |
+| W7-06 | [IDEA_06_parallel_clearinghouses_sanctions_evasion_cartels.md](../docs/audit_v271/wave7_new_ideas_vision/IDEA_06_parallel_clearinghouses_sanctions_evasion_cartels.md) | Parallel Clearinghouses & Sanctions Evasion Cartels | 💡 |
+| W7-07 | [IDEA_07_constitutional_drift_judicial_capture_civic_memory.md](../docs/audit_v271/wave7_new_ideas_vision/IDEA_07_constitutional_drift_judicial_capture_civic_memory.md) | Constitutional Drift, Judicial Capture & Civic Memory | 💡 |
+| W7-08 | [IDEA_08_observer_documentary_engine_living_chronicle.md](../docs/audit_v271/wave7_new_ideas_vision/IDEA_08_observer_documentary_engine_living_chronicle.md) | Observer Documentary Engine & Living Chronicle | 💡 |
+| W7-09 | [IDEA_09_god_sandbox_counterfactual_lab_butterfly_diff.md](../docs/audit_v271/wave7_new_ideas_vision/IDEA_09_god_sandbox_counterfactual_lab_butterfly_diff.md) | God Sandbox Counterfactual Lab & Butterfly Diff | 💡 |
+
 ### ไอเดียเดิมจาก `ROADMAP.md` (Future Candidates)
 - ประกันภัยเดินเรือ & การปิดล้อมช่องแคบ (Maritime Chokepoints)
 - การแข่งขันอวกาศ อาวุธต่อต้านดาวเทียม & การตัดสายเคเบิลใต้น้ำ
