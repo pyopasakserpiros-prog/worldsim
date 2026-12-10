@@ -13,7 +13,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '2.7.1';
+  const VERSION = '2.7.2';
   const BASELINE_VERSION = '1.17.16';
 
   // =========================================================================
@@ -10470,7 +10470,7 @@
     p.airPower = Math.round(p.airPower * readinessMod * airDocMod);
     p.navalPower = Math.round(p.navalPower * readinessMod * navDocMod);
     p.totalPower = p.landPower + p.airPower + p.navalPower;
-    p.readinessScore = mr.overallScore;
+    p.readinessScore = overallScore;
     p.doctrineType = doc;
     return p;
   };

@@ -1,3 +1,9 @@
+# WORLD 2026 — QA & VERIFICATION REPORT (Version 2.7.2)
+
+- **Automated Test Suite (`tests/test_and_benchmark.js`):** `471 / 471` checks passed (`100% PASS` — 466 legacy + 5 new `[V2.7.2]` invariants), including 10-Year Soak (`3,650 days x 2 seeds`, 0 exceptions, 0 NaN) and 360-Day Benchmark (`9,075.75 ms`, `25.21 ms/day`, `3.85x` speedup).
+- **Phase 1 Regression Suites (`PR-101..PR-106`):** `162 / 162` checks passed (`pr101`: 19, `pr102`: 71, `pr103`: 12, `pr104`: 31, `pr105`: 14, `pr106`: 15).
+- **Hard-Lock Invariants (`tools/check_invariants.js`):** `31 / 31 PASS` (`0 Math.random`, exact 3 `<script>` blocks, `index.html` 100% synced).
+
 # WORLD 2026 — QA & VERIFICATION REPORT (Version 2.7.1)
 
 - **Automated Test Suite (`tests/test_and_benchmark.js`):** `466 / 466` checks passed (`100% PASS` — 453 legacy + 13 new V2.7.1 Pure Observer & Full Autonomy checks).
