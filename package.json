@@ -1,0 +1,14 @@
+{
+  "name": "world-2026",
+  "version": "2.7.1",
+  "private": true,
+  "description": "WORLD 2026 — Observer-First Geopolitical, Economic, Political, Military, Dynastic & Living-NPC World Simulator",
+  "scripts": {
+    "build": "node tools/build_index.js",
+    "check": "node --check src/engine.js && node --check src/geo_data.js && node --check src/ui.js && node --check tools/build_index.js && node --check tools/check_invariants.js && node --check tools/pack_release.js && node --check tests/test_and_benchmark.js",
+    "check:invariants": "node tools/check_invariants.js",
+    "test": "node --max-old-space-size=4096 tests/test_and_benchmark.js",
+    "serve": "python3 -m http.server 8080",
+    "pack": "node tools/pack_release.js"
+  }
+}

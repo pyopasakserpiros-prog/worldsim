@@ -5,6 +5,11 @@
 agent_runner.sh
 runner.log
 
+# Release bundles & local packaging scratch (keep release zips in archive/release-zips branch)
+dist/
+.pack_verify/
+*.zip
+
 # OS / dependencies / temp
 .DS_Store
 node_modules/
