@@ -1,5 +1,7 @@
 # WORLD 2026 — HANDOFF CHECKPOINT (Mid-Phase 2: Post PR-204)
 
+> **สำคัญ**: อ่าน [GEMINI_HANDOFF_REPORT.md](./GEMINI_HANDOFF_REPORT.md) ควบคู่กันเพื่อดูรายงานความคืบหน้าฉบับเต็ม, ข้อห้ามไม่ให้ทำซ้ำ และคู่มือมาตรฐานวิศวกรรม AGY ฉบับสมบูรณ์
+
 This document is the authoritative cross-session handoff checkpoint for continuing the **WORLD 2026 (`worldsim`)** 3-phase remediation & release roadmap.
 
 ---
