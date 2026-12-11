@@ -2654,8 +2654,12 @@
         const stabCost = rnd1(clamp((state.gdpB || 100) * 0.012, 2.0, 24));
         if (state.treasuryB >= stabCost) {
           state.treasuryB = rnd1(state.treasuryB - stabCost);
-          state.stability = Math.min(98, +(state.stability + 1.2).toFixed(1));
-          state.approval = Math.min(96, +(state.approval + 1.5).toFixed(1));
+          const atWar = (world.wars || []).some((w) => isActiveWar(w) && (w.attackerId === state.id || w.defenderId === state.id));
+          const stabGain = atWar ? 0.5 : 1.2;
+          const apprGain = atWar ? 0.5 : 1.5;
+          const apprCap = atWar ? Math.max(30, 65 - Math.min(25, (state.warExhaustion || 0) * 0.35)) : 96;
+          state.stability = Math.min(98, +(state.stability + stabGain).toFixed(1));
+          state.approval = Math.min(apprCap, +(state.approval + apprGain).toFixed(1));
           npc.meritScore = Math.min(100, npc.meritScore + 2);
         }
         break;
@@ -4007,9 +4011,17 @@
   }
 
   function triggerMilitaryCoup(world, generalNpc) {
-    if (!generalNpc || !generalNpc.alive) return { ok: false, reason: 'ไม่พบตัวละครผู้นำการรัฐประหาร' };
+    if (!generalNpc || !generalNpc.alive || generalNpc.retired || (generalNpc.imprisonedUntilTick || 0) > (world.tick || 0)) {
+      return { ok: false, reason: 'ผู้ก่อการไม่อยู่ในสถานะปฏิบัติการได้' };
+    }
     const st = world.states[generalNpc.stateId];
-    if (!st) return { ok: false, reason: 'ไม่พบรัฐเป้าหมาย' };
+    if (!st || st.isExiled || stateCities(world, st.id).length === 0) {
+      return { ok: false, reason: 'ไม่พบรัฐเป้าหมายหรือรัฐอยู่ในสถานะลี้ภัย' };
+    }
+    if (world._inTick160) {
+      const isMil = generalNpc.track === 'military' || ['SUPREME_COMMANDER', 'ARMY_CHIEF', 'DEFENSE_MINISTER', 'AIR_CHIEF', 'NAVY_CHIEF', 'AIR_FORCE_CHIEF'].includes(generalNpc.positionId);
+      if (!isMil) return { ok: false, reason: 'ไม่ใช่ผู้นำทางทหาร' };
+    }
 
     const oldLeaderId = st.positions.HEAD_OF_STATE;
     const oldLeader = oldLeaderId ? world.npcs[oldLeaderId] : null;
@@ -4031,18 +4043,38 @@
       st.approval * 0.9;
 
     const coupSuccess = coupPower >= loyalistPower * 0.82;
+    st._lastCoupTick = world.tick || 0;
 
     if (coupSuccess) {
+      st.preCoupRegimeCategory = st.preCoupRegimeCategory || st.regimeCategory;
       if (oldLeader) {
         retireNPC(world, oldLeader);
         recordNPCMemory(oldLeader, world.year, `ถูกยึดอำนาจในการรัฐประหารนำโดย ${generalNpc.name}`);
       }
+      if (typeof unassignNPCFromPosts === 'function') {
+        unassignNPCFromPosts(world, generalNpc);
+      } else {
+        Object.keys(st.positions || {}).forEach((pk) => {
+          if (st.positions[pk] === generalNpc.id) st.positions[pk] = null;
+        });
+      }
+      if (st.positions.PRIME_MINISTER && st.positions.PRIME_MINISTER !== generalNpc.id) {
+        const oldPm = world.npcs[st.positions.PRIME_MINISTER];
+        if (oldPm && oldPm.id !== oldLeaderId) {
+          oldPm.positionId = 'SENIOR_OFFICIAL';
+          if (POSITION_MATRIX.SENIOR_OFFICIAL) oldPm.positionTitle = POSITION_MATRIX.SENIOR_OFFICIAL.title;
+        }
+        st.positions.PRIME_MINISTER = generalNpc.id;
+      }
       promoteNPC(world, generalNpc, 'HEAD_OF_STATE');
       st.positions.HEAD_OF_STATE = generalNpc.id;
       st.governmentType = 'คณะปฏิรูปการปกครองแผ่นดิน (Military Junta)';
+      st.regimeCategory = 'Military_Junta';
+      if (st.legislationV230) st.legislationV230.regimePowerStructure = 'Military_Junta';
+      if (st.underground) st.underground.active = true;
       st.policy = 'Militarist';
-      st.stability = Math.max(45, st.stability - 12);
-      st.approval = Math.max(42, st.approval - 8);
+      st.stability = Math.max(20, rnd1(st.stability - 12));
+      st.approval = Math.max(15, rnd1(st.approval - 8));
       generalNpc.satisfaction = 92;
       generalNpc.grievance = 8;
       generalNpc.humanThought = `ยึดอำนาจสำเร็จและขึ้นเป็นผู้นำสูงสุดของ ${st.shortName} เพื่อจัดระเบียบความมั่นคงใหม่`;
@@ -4055,7 +4087,7 @@
       generalNpc.satisfaction = 15;
       generalNpc.mistakes += 2;
       retireNPC(world, generalNpc);
-      st.stability = Math.max(40, st.stability - 6);
+      st.stability = Math.max(12, rnd1(st.stability - 6));
       const msg = `🛡️ [สกัดกั้นการรัฐประหาร!] ความพยายามก่อรัฐประหารของ ${generalNpc.name} ใน ${st.name} ล้มเหลว เนื่องจากหน่วยกำลังรักษาพระนครและฐานเสียงรัฐบาลของ ${oldLeader ? oldLeader.name : 'ผู้นำรัฐ'} ยังคงเหนียวแน่น ผู้ก่อการถูกปลดจากตำแหน่งทันที!`;
       addChronicle(world, 'COUP', msg, st.id, { personId: generalNpc.id });
       return { ok: true, success: false, summary: msg };
@@ -7506,12 +7538,28 @@
       leader.humanThought = 'กลับสู่อำนาจอย่างผู้ชนะหลังลี้ภัยยาวนาน';
     }
     st.governmentType = pe.previousGovernmentType || st.governmentType.replace(/Junta/i, 'Republic');
+    st.regimeCategory = pe.previousRegimeCategory || st.preCoupRegimeCategory || 'Democracy';
+    if (st.legislationV230) st.legislationV230.regimePowerStructure = st.regimeCategory;
     st.policy = pe.previousPolicy && pe.previousPolicy !== 'Militarist' ? pe.previousPolicy : 'Balanced Development';
     st.stability = 55;
     st.approval = 62;
     st.sanctionedBy = [];
     pe.active = false;
     if (world.exileGovernments['P_' + st.id]) world.exileGovernments['P_' + st.id].active = false;
+    if (world.partyV260?.parties) {
+      Object.values(world.partyV260.parties).forEach((p) => {
+        if (p && p.stateId === st.id && (p.status === 'BANNED' || p.status === 'UNDERGROUND') && (p.bannedTick || 0) >= (pe.sinceTick || 0)) {
+          p.status = (leader && leader.partyId === p.id) ? 'RULING' : 'OPPOSITION';
+        }
+      });
+      if (typeof computeDefaultPartySystemForStateV260 === 'function') {
+        const curNext = st.partySystemV260?.nextElectionYear;
+        st.partySystemV260 = computeDefaultPartySystemForStateV260(world, st);
+        if (curNext && curNext >= world.year) st.partySystemV260.nextElectionYear = curNext;
+        else st.partySystemV260.nextElectionYear = world.year + 4;
+      }
+      if (typeof syncLegacyPoliticsV260 === 'function') syncLegacyPoliticsV260(world, st.id);
+    }
     logEvent(world, 'COUP', `🕊️ [ปฏิวัติซ้อน — คืนอำนาจ] รัฐบาลทหารของ ${shortNameTh(st)} ล่มสลายจากเสียงประท้วงทั่วประเทศ ${pe.leaderName} เดินทางกลับจาก ${shortNameTh(world.states[pe.hostStateId])} เข้ารับตำแหน่งผู้นำอีกครั้ง`, st.id, { personId: leader ? leader.id : undefined });
     return { ok: true };
   }
@@ -7531,10 +7579,12 @@
         st.warExhaustion = rnd1(Math.max(0, (st.warExhaustion || 0) - 0.5));
         return;
       }
-      st.warExhaustion = rnd1(clamp((st.warExhaustion || 0) + 0.1 * wars.length, 0, 100));
-      if (st.warExhaustion > 50) {
-        st.stability = rnd1(Math.max(3, st.stability - (st.warExhaustion - 50) * 0.004));
-        st.approval = rnd1(Math.max(3, st.approval - (st.warExhaustion - 50) * 0.003));
+      const lost = countOriginalCities(world, st.id).lost;
+      const blockaded = st.strategicResources?.blockadedBy ? 0.15 : 0;
+      st.warExhaustion = rnd1(clamp((st.warExhaustion || 0) + 0.18 * wars.length + lost * 0.12 + blockaded, 0, 100));
+      if (st.warExhaustion > 30) {
+        st.stability = rnd1(Math.max(3, st.stability - (st.warExhaustion - 30) * 0.006));
+        st.approval = rnd1(Math.max(3, st.approval - (st.warExhaustion - 30) * 0.005));
       }
     });
   }
@@ -7806,6 +7856,11 @@
     const attackerWon = /ฝ่ายรุก/.test(battle.result || '') && !/ต้านทาน/.test(battle.result || '');
     A.warExhaustion = rnd1(clamp(A.warExhaustion + 0.35 + kiaA / 2800 + (attackerWon ? 0 : 0.6), 0, 100));
     D.warExhaustion = rnd1(clamp(D.warExhaustion + 0.35 + kiaD / 2800 + (attackerWon ? 0.6 : 0), 0, 100));
+    A.approval = clamp(rnd1((A.approval || 60) - Math.min(3.5, kiaA / 3500)), 5, 99);
+    D.approval = clamp(rnd1((D.approval || 60) - Math.min(3.5, kiaD / 3500)), 5, 99);
+    if (!war.casualtiesByState) war.casualtiesByState = {};
+    war.casualtiesByState[A.id] = (war.casualtiesByState[A.id] || 0) + kiaA;
+    war.casualtiesByState[D.id] = (war.casualtiesByState[D.id] || 0) + kiaD;
     const faA = world.fieldArmies[`FA_${war.id}_${A.id}`];
     const faD = world.fieldArmies[`FA_${war.id}_${D.id}`];
     if (faA) faA.troops = Math.max(0, faA.troops - Math.round(kiaA * 1.6));
@@ -7946,21 +8001,30 @@
     const st = generalNpc ? world.states[generalNpc.stateId] : null;
     if (!st) return { ok: false, reason: 'ไม่พบรัฐ' };
     if (world._inTick160) {
-      const crisis = st.stability < 25 || st.approval < 28 || ((st.budgetAllocation && st.budgetAllocation.military >= 0.40) && st.approval < 40);
+      const crisis = st.stability < 25 || st.approval < 28 || ((st.budgetAllocation && st.budgetAllocation.military >= 0.40) && st.approval < 40) || (st.sovereignDebt?.inDebtCrisis && st.stability < 36) || ((st.militaryLoyalty ?? 80) < 48 && st.stability < 45);
       if (!crisis) return { ok: false, reason: 'รัฐยังไม่เข้าสู่วิกฤตการเมือง' };
+      if (st._lastCoupTick !== undefined && ((world.tick || 0) - st._lastCoupTick) < 360) {
+        return { ok: false, reason: 'เพิ่งเกิดความพยายามรัฐประหารเมื่อไม่นานมานี้' };
+      }
     }
     const oldLeaderId = st.positions.HEAD_OF_STATE;
     const oldLeader = oldLeaderId ? world.npcs[oldLeaderId] : null;
-    const wasJunta = /Junta/i.test(st.governmentType || '');
+    const wasJunta = /Junta|Military Council/i.test(st.governmentType || '') || st.regimeCategory === 'Military_Junta';
+    if (wasJunta && world._inTick160) {
+      return { ok: false, reason: 'เป็นรัฐบาลทหารอยู่แล้ว' };
+    }
     const preGov = st.governmentType;
+    const preRegCat = st.regimeCategory;
     const prePol = st.policy;
     const res = _origCoupV160(world, generalNpc);
     if (res && res.ok && res.success && oldLeader && oldLeader.id !== generalNpc.id) {
       if (!wasJunta) {
         st.preCoupGovernmentType = preGov;
+        st.preCoupRegimeCategory = preRegCat;
         st.preCoupPolicy = prePol;
         oldLeader.alive = true;
         createPoliticalExile(world, st, oldLeader);
+        if (st.politicalExile) st.politicalExile.previousRegimeCategory = preRegCat;
       } else if (st.politicalExile && st.politicalExile.active) {
         st.politicalExile.leaderName = st.politicalExile.leaderName;
       }
@@ -7971,11 +8035,12 @@
   // AI-driven coup check with exile (spec 3.2)
   function runCoupWatch(world, rng) {
     Object.values(world.states).forEach((st) => {
-      if (st.isExiled || String(st.id).startsWith('ST_') && false) return;
-      const crisis = st.stability < 25 || st.approval < 28 || ((st.budgetAllocation && st.budgetAllocation.military >= 0.40) && st.approval < 40);
+      if (!st || st.isExiled || stateCities(world, st.id).length === 0) return;
+      const macroStress = (st.sovereignDebt?.inDebtCrisis ? 1 : 0) + ((st.centralBank?.inflationPct || 2.5) > 12 ? 1 : 0) + ((st.sanctionedBy?.length || 0) >= 2 ? 1 : 0);
+      const crisis = st.stability < 28 || st.approval < 28 || ((st.budgetAllocation && st.budgetAllocation.military >= 0.40) && st.approval < 40) || ((st.militaryLoyalty ?? 80) < 50 && st.stability < 42) || (macroStress >= 2 && st.stability < 40);
       if (!crisis) return;
       if (!rng.chance(0.12)) return;
-      const cand = [st.positions.SUPREME_COMMANDER, st.positions.DEFENSE_MINISTER].map((id) => (id ? world.npcs[id] : null)).find((n) => n && n.alive && !n.retired);
+      const cand = [st.positions.SUPREME_COMMANDER, st.positions.ARMY_CHIEF, st.positions.DEFENSE_MINISTER].map((id) => (id ? world.npcs[id] : null)).find((n) => n && n.alive && !n.retired && !((n.imprisonedUntilTick || 0) > (world.tick || 0)));
       if (!cand) return;
       triggerMilitaryCoup(world, cand);
     });
@@ -8359,6 +8424,9 @@
       if (warCount === 0 && st.warExhaustion < 20 && !st.sovereignDebt?.inDebtCrisis && econPress < 55 && infPct < 10) {
         st.stability = rnd1(Math.min(88, st.stability + (st.stability < 70 ? 0.6 : 0.1)));
         st.approval = rnd1(Math.min(85, st.approval + (st.approval < 65 ? 0.4 : 0.05)));
+      } else if (st.sovereignDebt?.inDebtCrisis || infPct >= 14 || econPress >= 68) {
+        st.stability = rnd1(Math.max(8, st.stability - 0.5));
+        st.approval = rnd1(Math.max(8, st.approval - 0.6));
       }
     });
   }
@@ -9745,8 +9813,11 @@
     const posDef = POSITION_MATRIX[positionId] || POSITION_MATRIX.SENIOR_OFFICIAL;
     const head = st.positions.HEAD_OF_STATE ? world.npcs[st.positions.HEAD_OF_STATE] : null;
 
+    const cabinetIds = positionId === 'CITY_GOVERNOR' ? new Set(Object.values(st.positions || {}).filter(Boolean)) : null;
     const cands = Object.values(world.npcs).filter(
-      (n) => n.alive && !n.retired && n.stateId === stateId && n.positionId !== 'HEAD_OF_STATE' && n.stage >= 3
+      (n) => n && n.alive && !n.retired && !((n.imprisonedUntilTick || 0) > (world.tick || 0)) &&
+        n.stateId === stateId && n.positionId !== 'HEAD_OF_STATE' && n.stage >= 3 &&
+        (positionId !== 'CITY_GOVERNOR' || (n.id !== assignedNodeId && !cabinetIds.has(n.id) && n.positionId !== 'CITY_GOVERNOR'))
     );
 
     if (cands.length === 0) {
@@ -10119,12 +10190,17 @@
       const taxPressure = Math.max(0, (st.taxRate - 0.22) * 180);
       const foodShortage = Math.max(0, 55 - (st.resources12?.foodGrain || 75)) * 0.6;
       const warStress = (st.warExhaustion || 0) * 0.55;
-      pp.economicPressure = rnd1(clamp(taxPressure + foodShortage + (st.treasuryB < 30 ? 25 : 8), 5, 98));
+      const infStress = Math.max(0, (finiteNum(st.centralBank?.inflationPct, 2.5) - 4) * 3.5);
+      const debtStress = Math.max(0, (finiteNum(st.sovereignDebt?.debtToGdpPct, 55) - 80) * 0.35);
+      const sancStress = (st.sanctionedBy?.length || 0) * 4;
+      const defaultStress = st.sovereignDebt?.creditRating === 'D' || st.sovereignDebt?.creditRating === 'SD' ? 22 : st.sovereignDebt?.creditRating === 'CCC' ? 12 : 0;
+      pp.economicPressure = rnd1(clamp(taxPressure + foodShortage + (st.treasuryB < 30 ? 25 : 8) + infStress + debtStress + sancStress + defaultStress, 5, 98));
       pp.publicUnrest = rnd1(clamp((100 - st.stability) * 0.65 + pp.economicPressure * 0.25 + warStress * 0.2, 4, 98));
       pp.governmentPopularity = rnd1(clamp(st.approval * 0.8 + (100 - pp.economicPressure) * 0.2, 5, 98));
-      pp.oppositionStrength = rnd1(clamp(100 - pp.governmentPopularity + (isAuth ? -10 : 8), 10, 95));
+      const targetOpp = clamp(100 - pp.governmentPopularity + (isAuth ? -10 : 8) + (pp.economicPressure - 40) * 0.12, 10, 95);
+      pp.oppositionStrength = rnd1(clamp((pp.oppositionStrength || targetOpp) * 0.65 + targetOpp * 0.35, 10, 95));
       pp.militaryInfluence = rnd1(clamp(pp.militaryInfluence + (isAtWar ? 1.2 : -0.3) + ((st.budgetAllocation?.military || 0.28) > 0.35 ? 0.6 : -0.2), 18, 96));
-      pp.eliteSupport = rnd1(clamp((st.stability * 0.5) + (st.treasuryB > 80 ? 38 : 22) - warStress * 0.3, 15, 98));
+      pp.eliteSupport = rnd1(clamp((st.stability * 0.5) + (st.treasuryB > 80 ? 38 : 22) - warStress * 0.3 - defaultStress * 0.4, 15, 98));
 
       // Update Faction satisfaction & influence
       if (st.factions) {
@@ -10170,15 +10246,15 @@
       // B. Democracy Elections, Coalition Crises, Scandals & Strikes (Section 21)
       if (!isAuth && st.democracyState) {
         const ds = st.democracyState;
-        ds.coalitionStability = rnd1(clamp((st.stability * 0.55) + (st.approval * 0.45) - pp.ideologicalPolarization * 0.15, 15, 98));
-        if (world.year >= ds.nextElectionYear && world.dayOfYear <= 35) {
+        ds.coalitionStability = rnd1(clamp((st.stability * 0.55) + (st.approval * 0.45) - pp.ideologicalPolarization * 0.15 - Math.max(0, pp.economicPressure - 55) * 0.18 - (st.warExhaustion || 0) * 0.08, 8, 98));
+        if (!world._v260 && world.year >= ds.nextElectionYear && world.dayOfYear <= 35) {
           ds.nextElectionYear = world.year + 4;
           holdParliamentSession(world, st.id, 'election');
           st.history.unshift({ year: world.year, date: world.dateString, type: 'ELECTION', text: `จัดการเลือกตั้งทั่วไปตามวาระใน ${st.name} (เสถียรภาพรัฐบาลผสม ${ds.coalitionStability}%)` });
           if (st.history.length > 25) st.history.length = 25;
         } else if (ds.coalitionStability < 36 && rng.chance(0.18)) {
           // Early election or cabinet reshuffle
-          ds.nextElectionYear = world.year + 4;
+          if (!world._v260) ds.nextElectionYear = world.year + 4;
           holdParliamentSession(world, st.id, 'no_confidence');
         }
       }
@@ -10372,11 +10448,12 @@
     for (let i = 0; i < cities.length; i++) {
       const c = cities[i];
       const st = world.states[c.stateId];
-      if (!st || st.isExiled) continue;
+      if (!st || st.isExiled || c.isOccupied || c.isFrontline) continue;
       if (c.tier <= 2) {
         // Tier 1 & Tier 2 City AI
-        const gov = c.governorId ? world.npcs[c.governorId] : null;
-        const govSkill = gov && gov.knowledge ? (((gov.knowledge.administration || 60) + (gov.knowledge.economics || 60)) / 200) : 0.7;
+        const govRaw = c.governorId ? world.npcs[c.governorId] : null;
+        const gov = (govRaw && govRaw.alive && !govRaw.retired && govRaw.stateId === c.stateId && !((govRaw.imprisonedUntilTick || 0) > (world.tick || 0))) ? govRaw : null;
+        const govSkill = gov ? (((gov.knowledge?.administration ?? gov.administrativeAbility ?? 60) + (gov.knowledge?.economics ?? 60)) / 200) : 0.7;
         c.projectProgress = (c.projectProgress || 40) + Math.round(6 * govSkill);
         if (c.projectProgress >= 100) {
           c.projectProgress = 15;
@@ -10386,6 +10463,24 @@
           } else {
             c.economy = clamp(rnd1(c.economy + 1.1), 30, 99);
             c.activeProject = `ขยายเขตอุตสาหกรรมและนวัตกรรม (${c.archetype})`;
+          }
+          const focus = c.regionalPolitics?.regionalParliament?.localPolicyFocus;
+          if (focus && st.stability >= 35 && (st.treasuryB || 0) >= 10) {
+            if (focus === 'INFRASTRUCTURE_BOOM') {
+              c.infrastructure = clamp(rnd1(c.infrastructure + 0.5), 30, 99);
+              st.treasuryB = rnd1(Math.max(0, st.treasuryB - 0.3));
+            } else if (focus === 'WELFARE_POPULISM') {
+              c.unrest = Math.max(0, rnd1((c.unrest || 15) - 1.2));
+              if (c.regionalPolitics?.regionalParliament) {
+                c.regionalPolitics.regionalParliament.localSupportPct = clamp((c.regionalPolitics.regionalParliament.localSupportPct || 65) + 1, 20, 98);
+              }
+            } else if (focus === 'GARRISON_SECURITY') {
+              c.safety = clamp(rnd1((c.safety || 75) + 0.8), 10, 100);
+            } else if (focus === 'TECH_FREE_ZONE') {
+              c.economy = clamp(rnd1(c.economy + 0.5), 30, 99);
+            } else if (focus === 'REGIONAL_AUTONOMY' && c.regionalPolitics?.regionalParliament) {
+              c.regionalPolitics.regionalParliament.autonomyDemandPct = clamp((c.regionalPolitics.regionalParliament.autonomyDemandPct || 30) + 0.8, 10, 95);
+            }
           }
         }
       } else {
@@ -13556,13 +13651,19 @@
           st.economicPressure = rnd1((st.economicPressure || 22) * 0.6 + (pp.economicPressure || 22) * 0.4 + (st.warExhaustion || 0) * 0.25);
           st.oppositionPressure = rnd1((st.oppositionPressure || 30) * 0.6 + (pp.oppositionStrength || 30) * 0.4);
           st.militaryLoyalty = clamp(Math.round(100 - (pp.militaryInfluence || 35) * 0.45 - (st.warExhaustion || 0) * 0.25), 18, 98);
-          st.coalitionStability = st.democracyState ? st.democracyState.coalitionStability : clamp(st.stability + 2, 20, 98);
+          st.coalitionStability = st.democracyState ? st.democracyState.coalitionStability : clamp(st.stability + 2, 8, 98);
+          st.legitimacy = clamp(rnd1((st.approval * 0.45) + (st.stability * 0.45) - (st.warExhaustion || 0) * 0.2 + 12), 10, 99);
+          st.bureaucraticCompliance = clamp(rnd1((st.stability * 0.65) + 32 - Math.max(0, (pp.economicPressure || 30) - 55) * 0.35), 15, 99);
+          st.eliteSupport = pp.eliteSupport ?? st.eliteSupport ?? 65;
         }
       });
-      const stressed = liveStates.filter((s) => s.stability < 62 || s.economicPressure > 48 || s.oppositionPressure > 52 || (s.warExhaustion || 0) > 35);
-      const targetSt = stressed.length > 0 ? rng.pick(stressed) : rng.pick(liveStates);
-      if (targetSt) {
-        evaluatePoliticalCrisesV200(world, targetSt, rng);
+      const stressed = liveStates.filter((s) => s.stability < 62 || s.economicPressure > 48 || s.oppositionPressure > 52 || (s.warExhaustion || 0) > 35 || (s.sovereignDebt?.debtToGdpPct || 0) > 100);
+      const crisisPool = stressed.length > 0 ? stressed : liveStates;
+      const batchCount = Math.min(6, crisisPool.length);
+      const offset = ((Math.floor(t / 25) * 6) % Math.max(1, crisisPool.length));
+      for (let ci = 0; ci < batchCount; ci++) {
+        const targetSt = crisisPool[(offset + ci) % crisisPool.length];
+        if (targetSt) evaluatePoliticalCrisesV200(world, targetSt, rng);
       }
     }
 
@@ -14660,14 +14761,17 @@
     const city = world.cities[cityId];
     if (!city) return { ok: false, reason: 'ไม่พบเมืองที่ระบุ' };
     const st = world.states[city.stateId];
-    if (!st) return { ok: false, reason: 'ไม่พบรัฐของเมืองนี้' };
+    if (!st || st.isExiled || city.isOccupied || city.isFrontline) {
+      return { ok: false, reason: 'เมืองหรือรัฐไม่อยู่ในสภาวะจัดการเลือกตั้งท้องถิ่นได้' };
+    }
     const rng = new SeededRNG((world.seed || 2026) + world.tick * 419 + hashStr(cityId));
     const rp = city.regionalPolitics;
     const oldGov = city.governorId ? world.npcs[city.governorId] : null;
+    const isAuthReg = ['Authoritarian', 'One_Party', 'Military_Junta'].includes(st.regimeCategory);
     const factions = (st.factions && st.factions.length >= 2) ? st.factions : [{ name: 'พรรคร่วมรัฐบาล' }, { name: 'พรรคฝ่ายค้านมหานคร' }];
 
     const incChance = opts.forceFlip ? 0.0 : opts.forceIncumbent ? 1.0 : clamp(((rp.regionalParliament.localSupportPct || 65) + (st.approval || 70) * 0.3) / 140, 0.25, 0.82);
-    const incumbentWins = oldGov && oldGov.alive && rng.chance(incChance);
+    const incumbentWins = oldGov && oldGov.alive && !oldGov.retired && !((oldGov.imprisonedUntilTick || 0) > (world.tick || 0)) && rng.chance(incChance);
 
     let winnerGov = oldGov;
     let outcomeLabel = '';
@@ -14677,12 +14781,21 @@
       winnerGov.publicSupport = clamp((winnerGov.publicSupport || 65) + 6, 20, 99);
       winnerGov.politicalPower = clamp((winnerGov.politicalPower || 65) + 5, 20, 99);
       winnerGov.realInfluence = clamp((winnerGov.realInfluence || 65) + 5, 20, 99);
-      outcomeLabel = `ผู้ว่าฯ คนเดิม (${winnerGov.name}) ชนะเลือกตั้งสมัยที่ ${rp.termCount}`;
+      outcomeLabel = `ผู้ว่าฯ คนเดิม (${winnerGov.name}) ${isAuthReg ? 'ได้รับการต่อวาระ' : 'ชนะเลือกตั้ง'}สมัยที่ ${rp.termCount}`;
     } else {
+      const cabinetIds = new Set(Object.values(st.positions || {}).filter(Boolean));
       const cands = Object.values(world.npcs).filter(
-        (n) => n.alive && !n.retired && n.stateId === st.id && n.id !== city.governorId && n.positionId !== 'HEAD_OF_STATE' && n.positionId !== 'PRIME_MINISTER'
+        (n) => n && n.alive && !n.retired && !((n.imprisonedUntilTick || 0) > (world.tick || 0)) &&
+          n.stateId === st.id && n.id !== city.governorId && !cabinetIds.has(n.id) &&
+          n.positionId !== 'HEAD_OF_STATE' && n.positionId !== 'PRIME_MINISTER' && n.positionId !== 'CITY_GOVERNOR'
       );
       winnerGov = cands.sort((a, b) => ((b.charisma || 60) + (b.politicalPower || 60)) - ((a.charisma || 60) + (a.politicalPower || 60)))[0] || oldGov;
+      if (oldGov && winnerGov && oldGov.id !== winnerGov.id) {
+        oldGov.positionId = 'SENIOR_OFFICIAL';
+        if (POSITION_MATRIX.SENIOR_OFFICIAL) oldGov.positionTitle = POSITION_MATRIX.SENIOR_OFFICIAL.title;
+        oldGov.assignedNodeId = null;
+        oldGov.isMetropolitanGovernor = false;
+      }
       if (winnerGov) {
         city.governorId = winnerGov.id;
         winnerGov.positionId = 'CITY_GOVERNOR';
@@ -14694,8 +14807,8 @@
         winnerGov.politicalPower = clamp((winnerGov.politicalPower || 66) + 7, 35, 99);
         winnerGov.realInfluence = clamp((winnerGov.realInfluence || 66) + 7, 35, 99);
       }
-      const flippedToOpp = rp.centralGovAlignment === 'ALIGNED';
-      rp.centralGovAlignment = flippedToOpp ? 'OPPOSITION_STRONGHOLD' : 'ALIGNED';
+      const flippedToOpp = !isAuthReg && rp.centralGovAlignment === 'ALIGNED';
+      rp.centralGovAlignment = isAuthReg ? 'ALIGNED' : (flippedToOpp ? 'OPPOSITION_STRONGHOLD' : 'ALIGNED');
       rp.governorParty = flippedToOpp && factions[1] ? factions[1].name : factions[0].name;
       rp.oppositionParty = flippedToOpp ? factions[0].name : (factions[1] ? factions[1].name : 'ฝ่ายค้านท้องถิ่น');
       rp.termCount = 1;
@@ -14707,28 +14820,39 @@
       } else {
         st.stability = clamp((st.stability || 75) + 2, 10, 99);
       }
-      outcomeLabel = `เปลี่ยนขั้วการเมืองท้องถิ่น! ${winnerGov ? winnerGov.name : 'ผู้ท้าชิง'} (${rp.governorParty}) ชนะเลือกตั้งก้าวขึ้นเป็นผู้ว่าราชการเมือง`;
+      outcomeLabel = isAuthReg
+        ? `แต่งตั้งผู้ว่าฯ ใหม่จากส่วนกลาง (${winnerGov ? winnerGov.name : 'ข้าราชการระดับสูง'})`
+        : `เปลี่ยนขั้วการเมืองท้องถิ่น! ${winnerGov ? winnerGov.name : 'ผู้ท้าชิง'} (${rp.governorParty}) ชนะเลือกตั้งก้าวขึ้นเป็นผู้ว่าราชการเมือง`;
     }
 
     rp.lastElectionYear = world.year;
     rp.nextElectionYear = world.year + 4;
     ensureRegionalParliamentsAndGovernorsV210(world);
 
-    const msg = `🗳️🏙️ [เลือกตั้งผู้ว่าฯ และสภาท้องถิ่น] เมือง ${city.name} (${shortNameTh(st)}) จัดเลือกตั้งผู้ว่าราชการและ ${rp.regionalParliament.name}: ${outcomeLabel} (ครองเสียงในสภาท้องถิ่น ${rp.regionalParliament.rulingSeats}/${rp.regionalParliament.totalSeats} ที่นั่ง • คะแนนต่อยอดสู่ระดับชาติ ${rp.nationalSteppingStoneScore}/100)`;
+    const msg = `🗳️🏙️ [${isAuthReg ? 'แต่งตั้งผู้ว่าฯ' : 'เลือกตั้งผู้ว่าฯ'} และสภาท้องถิ่น] เมือง ${city.name} (${shortNameTh(st)}) จัด${isAuthReg ? 'การแต่งตั้งผู้ว่าราชการ' : 'เลือกตั้งผู้ว่าราชการ'}และ ${rp.regionalParliament.name}: ${outcomeLabel} (ครองเสียงในสภาท้องถิ่น ${rp.regionalParliament.rulingSeats}/${rp.regionalParliament.totalSeats} ที่นั่ง • คะแนนต่อยอดสู่ระดับชาติ ${rp.nationalSteppingStoneScore}/100)`;
     addChronicle(world, 'REGIONAL_ELECTION', msg, st.id, { cityId: city.id, personId: winnerGov ? winnerGov.id : null });
-    return { ok: true, city, winnerGov, regionalPolitics: rp, narrative: msg };
+    return { ok: true, city, winnerGov, incumbentWins, regionalPolitics: rp, narrative: msg };
   }
 
-  function launchGovernorNationalBidV210(world, cityId, targetRole = 'HEAD_OF_STATE') {
+  function launchGovernorNationalBidV210(world, cityId, targetRole = 'HEAD_OF_STATE', opts = {}) {
     ensureRegionalParliamentsAndGovernorsV210(world);
     const city = world.cities[cityId];
     if (!city) return { ok: false, reason: 'ไม่พบเมืองที่ระบุ' };
     const st = world.states[city.stateId];
     const gov = city.governorId ? world.npcs[city.governorId] : null;
     if (!st || !gov) return { ok: false, reason: 'ไม่พบผู้ว่าราชการของเมืองนี้' };
+    if (st.isExiled || city.isOccupied || city.isFrontline) {
+      return { ok: false, reason: 'เมืองหรือรัฐไม่อยู่ในสภาวะปกติ' };
+    }
+    if (!gov.alive || gov.retired || (gov.imprisonedUntilTick || 0) > (world.tick || 0) || gov.stateId !== st.id) {
+      return { ok: false, reason: 'ผู้ว่าราชการไม่อยู่ในสถานะลงชิงตำแหน่งได้' };
+    }
 
     const validRoles = ['HEAD_OF_STATE', 'PRIME_MINISTER', 'PARTY_LEADER', 'OPPOSITION_LEADER'];
-    const roleKey = validRoles.includes(targetRole) ? targetRole : 'HEAD_OF_STATE';
+    let roleKey = validRoles.includes(targetRole) ? targetRole : 'HEAD_OF_STATE';
+    if (opts && opts.autonomous && roleKey === 'HEAD_OF_STATE' && st.regimeCategory === 'Constitutional_Monarchy') {
+      roleKey = 'PRIME_MINISTER';
+    }
     const posSpec = POSITION_MATRIX[roleKey] || POSITION_MATRIX.HEAD_OF_STATE;
 
     const prevHolderId = st.positions[roleKey];
@@ -14776,12 +14900,20 @@
     return { ok: true, promotedLeader: gov, newCityGovernor: newCityGov, roleKey, narrative: msg };
   }
 
-  function setRegionalAutonomyPolicyV210(world, cityId, policyFocusId) {
+  function setRegionalAutonomyPolicyV210(world, cityId, policyFocusId, opts = {}) {
     ensureRegionalParliamentsAndGovernorsV210(world);
     const city = world.cities[cityId];
     if (!city || !city.regionalPolitics) return { ok: false, reason: 'ไม่พบเมือง' };
-    const focus = REGIONAL_POLICY_FOCUSES_V210.find((f) => f.id === policyFocusId) || REGIONAL_POLICY_FOCUSES_V210[0];
+    const st = world.states[city.stateId];
+    if (!st || st.isExiled || city.isOccupied || city.isFrontline) {
+      return { ok: false, reason: 'เมืองหรือรัฐไม่อยู่ในสภาวะปรับนโยบายท้องถิ่นได้' };
+    }
     const rp = city.regionalPolitics;
+    if (!opts.force && rp._lastPolicyShiftTick !== undefined && ((world.tick || 0) - rp._lastPolicyShiftTick) < 180) {
+      return { ok: false, reason: 'สภาท้องถิ่นเพิ่งปรับนโยบายไปเมื่อไม่นานนี้' };
+    }
+    const focus = REGIONAL_POLICY_FOCUSES_V210.find((f) => f.id === policyFocusId) || REGIONAL_POLICY_FOCUSES_V210[0];
+    rp._lastPolicyShiftTick = world.tick || 0;
     rp.regionalParliament.localPolicyFocus = focus.id;
     rp.regionalParliament.localPolicyLabel = focus.label;
     if (focus.id === 'INFRASTRUCTURE_BOOM') city.infrastructure = clamp((city.infrastructure || 80) + 3, 20, 99);
@@ -14791,10 +14923,11 @@
       rp.regionalParliament.localSupportPct = clamp(rp.regionalParliament.localSupportPct + 5, 25, 98);
     } else if (focus.id === 'REGIONAL_AUTONOMY') {
       rp.regionalParliament.autonomyDemandPct = clamp(rp.regionalParliament.autonomyDemandPct + 10, 15, 95);
-      rp.centralGovAlignment = 'TUG_OF_WAR';
+      const hasMob = (world.undergroundV250?.movements || []).some((m) => m.stateId === city.stateId && Array.isArray(m.cityIds) && m.cityIds.includes(city.id) && (m.phase === 'MOBILIZED' || m.phase === 'ARMED'));
+      if (!hasMob) rp.centralGovAlignment = 'TUG_OF_WAR';
     } else if (focus.id === 'GARRISON_SECURITY') {
       city.safety = clamp((city.safety || 80) + 4, 20, 99);
-      city.troops = (city.troops || 3000) + 1500;
+      st.treasuryB = rnd1(Math.max(0, finiteNum(st.treasuryB, 0) - 0.5));
     }
     ensureRegionalParliamentsAndGovernorsV210(world);
     const msg = `🏛️🏙️ [มติสภาท้องถิ่น] ${rp.regionalParliament.name} อนุมัตินโยบาย "${focus.label}" ขับเคลื่อนโดยผู้ว่าฯ ${rp.governorName}`;
@@ -14805,14 +14938,19 @@
   function runRegionalPoliticsAndGubernatorialCycleV210(world, rng) {
     ensureRegionalParliamentsAndGovernorsV210(world);
     const r = rng || new SeededRNG((world.seed || 2026) + world.tick * 7129);
-    const tier12Cities = Object.values(world.cities).filter((c) => c.tier <= 2 && world.states[c.stateId] && !world.states[c.stateId].isExiled);
-    if (tier12Cities.length === 0) return;
-    const sampleCity = r.pick(tier12Cities);
-    if (sampleCity && (world.year >= (sampleCity.regionalPolitics?.nextElectionYear || 2027) || r.chance(0.25))) {
+    const liveStates = Object.values(world.states).filter((s) => s && !s.isExiled);
+    if (liveStates.length === 0) return;
+    const pickedSt = r.pick(liveStates);
+    const stTier12 = Object.values(world.cities).filter((c) => c.stateId === pickedSt.id && c.tier <= 2 && !c.isOccupied && !c.isFrontline);
+    if (stTier12.length === 0) return;
+    const sampleCity = r.pick(stTier12);
+    const gov = sampleCity.governorId ? world.npcs[sampleCity.governorId] : null;
+    const govVacant = !gov || !gov.alive || gov.retired;
+    if (sampleCity && (world.year >= (sampleCity.regionalPolitics?.nextElectionYear || 2027) || govVacant)) {
       holdGubernatorialElectionV210(world, sampleCity.id);
       const st = world.states[sampleCity.stateId];
       if (sampleCity.regionalPolitics.nationalSteppingStoneScore >= 82 && st && (st.approval < 62 || r.chance(0.22))) {
-        launchGovernorNationalBidV210(world, sampleCity.id, st.approval < 55 ? 'HEAD_OF_STATE' : 'PARTY_LEADER');
+        launchGovernorNationalBidV210(world, sampleCity.id, st.approval < 55 ? 'HEAD_OF_STATE' : 'PARTY_LEADER', { autonomous: true });
       }
     }
   }
@@ -20938,6 +21076,20 @@
     });
   }
 
+  const PERMANENT_STRUCTURAL_LAWS_V230 = new Set([
+    'LAW_NATIONALIZE_RARE_EARTH_ENERGY',
+    'LAW_CONSTITUTIONAL_DEMILITARIZATION',
+    'LAW_SUPREME_EXECUTIVE_CONSOLIDATION'
+  ]);
+  const LAW_COOLDOWN_TICKS_V230 = 720;
+
+  function isLawOnCooldownV230(st, lawId, tick) {
+    const ticks = st?.legislationV230?.enactedLawTicks;
+    if (!ticks || ticks[lawId] === undefined) return false;
+    if (PERMANENT_STRUCTURAL_LAWS_V230.has(lawId)) return true;
+    return ((tick || 0) - ticks[lawId]) < LAW_COOLDOWN_TICKS_V230;
+  }
+
   function pickContextualLawForStateV230(world, st, rng) {
     const wars = getWarsOf(world, st.id);
     const sPain = sanctionPainV230(world, st);
@@ -20970,7 +21122,9 @@
     }
     candidates.push('LAW_WEALTH_TAX_WELFARE', 'LAW_CORPORATE_DEREGULATION_SEZ', 'LAW_SOVEREIGN_AI_GREEN_TRANSITION', 'LAW_STATE_MONOPOLY_PROTECTION');
 
-    const chosenId = rng.pick(candidates);
+    const eligible = candidates.filter((id) => !isLawOnCooldownV230(st, id, world.tick));
+    const pool = eligible.length > 0 ? eligible : candidates;
+    const chosenId = rng.pick(pool);
     return LAW_CATALOGUE_V230.find((l) => l.id === chosenId) || LAW_CATALOGUE_V230[0];
   }
 
@@ -21023,6 +21177,9 @@
     ensureWorldSystemsV230(world);
     const st = resolveStateObjV230(world, stateId);
     if (!st) return { ok: false, reason: 'ไม่พบรัฐที่ระบุ' };
+    if (lawTypeId && !opts.force && isLawOnCooldownV230(st, lawTypeId, world.tick)) {
+      return { ok: false, reason: 'กฎหมายนี้ถูกบังคับใช้แล้วหรืออยู่ในช่วงคูลดาวน์' };
+    }
     const rng = new SeededRNG((world.seed || 2026) + (world.tick || 1) * 701 + hashStr(st.id + (lawTypeId || 'AUTO')));
 
     const spec = (lawTypeId && LAW_CATALOGUE_V230.find((l) => l.id === lawTypeId)) || pickContextualLawForStateV230(world, st, rng);
@@ -21239,7 +21396,7 @@
     return retObj;
   }
 
-  function enactLegislationBillV230(world, stateId, billOrLawId = null, rng = null) {
+  function enactLegislationBillV230(world, stateId, billOrLawId = null, rng = null, opts = {}) {
     ensureWorldSystemsV230(world);
     const st = resolveStateObjV230(world, stateId);
     if (!st) return { ok: false, reason: 'ไม่พบรัฐที่ระบุ' };
@@ -21263,6 +21420,11 @@
       }
     }
     if (!bill) return { ok: false, reason: 'ไม่พบร่างกฎหมายที่จะประกาศใช้' };
+    if (!opts?.force && isLawOnCooldownV230(st, bill.lawId, world.tick)) {
+      return { ok: false, reason: 'กฎหมายนี้เพิ่งประกาศใช้ไปหรือมีผลถาวรอยู่แล้ว' };
+    }
+    if (!st.legislationV230.enactedLawTicks) st.legislationV230.enactedLawTicks = {};
+    st.legislationV230.enactedLawTicks[bill.lawId] = world.tick || 0;
 
     const parl = st.parliament || { coalitionSeats: 280, oppositionSeats: 220, totalSeats: 500 };
     const neg = pickNegotiatorsV230(world, st.id);
@@ -23972,7 +24134,8 @@
       Military_Junta: 0.15
     };
     const judicialIndependence = judMap[regimeCategory] !== undefined ? judMap[regimeCategory] : 0.80;
-    const powerDiscount = subjectInPower ? 12 * (1 - judicialIndependence) : 0;
+    const skipBaseDiscount = !!(arg1 && typeof arg1 === 'object' && arg1._skipBasePowerDiscountV260);
+    const powerDiscount = (!skipBaseDiscount && subjectInPower) ? 12 * (1 - judicialIndependence) : 0;
     const jitter = rng.int(-8, 8);
     const guiltScore = +(evidence * 0.7 + publicOutrage * 0.3 * judicialIndependence - powerDiscount + jitter).toFixed(2);
 
@@ -24104,6 +24267,7 @@
         if (rng.chance(0.35)) {
           const offsetYr = (world.dayOfYear || 1) <= 35 ? 0 : 1;
           st.democracyState.nextElectionYear = (world.year || 2026) + offsetYr;
+          if (st.partySystemV260) st.partySystemV260.nextElectionYear = st.democracyState.nextElectionYear;
           const snapTxt = `🗳️⚡ [ประกาศเลือกตั้งฉับพลัน!] พิษคดี "${sc.labelTh}" ของผู้นำ ${subj ? subj.name : ''} ทำให้รัฐบาลผสมของ ${shortNameTh(st)} เสียที่นั่งในสภาและต้องประกาศจัดเลือกตั้งฉับพลันในปี ค.ศ. ${st.democracyState.nextElectionYear}`;
           sc.log.unshift({ tick: world.tick, text: snapTxt });
           if (sc.log.length > 12) sc.log.length = 12;
@@ -24159,17 +24323,29 @@
 
       // Dynamics per stage
       if (sc.stage === 'MEDIA_STORM') {
-        sc.publicOutrage = clamp(+(sc.publicOutrage + sc.severity * 3 + (100 - mediaCtrl) * 0.05).toFixed(2), 0, 100);
+        if (!sc._mediaStormApplied) {
+          sc._mediaStormApplied = true;
+          sc.publicOutrage = clamp(+(sc.publicOutrage + sc.severity * 3 + (100 - mediaCtrl) * 0.05).toFixed(2), 0, 100);
+        }
+        if (subj && (subj.positionId === 'HEAD_OF_STATE' || subj.positionId === 'PRIME_MINISTER')) {
+          st.approval = clamp(rnd1((st.approval || 60) - 0.8), 5, 99);
+        }
       } else if (sc.stage !== 'LEAK') {
-        sc.publicOutrage = clamp(+(sc.publicOutrage - 1.5).toFixed(2), 0, 100);
+        const decay = (sc.coverUpSuccess || sc.evidence < 45) ? 3.0 : 1.5;
+        sc.publicOutrage = clamp(+(sc.publicOutrage - decay).toFixed(2), 0, 100);
+        if (sc.stage === 'HEARING' && subj && (subj.positionId === 'HEAD_OF_STATE' || subj.positionId === 'PRIME_MINISTER')) {
+          st.approval = clamp(rnd1((st.approval || 60) - 0.6), 5, 99);
+        }
       }
 
       if (sc.stage === 'INVESTIGATION') {
         const invIntel = inv ? (inv.intelligenceAbility ?? inv.intelligence ?? 65) : 65;
         const invInteg = inv ? (inv.personality?.integrity ?? inv.integrity ?? 65) : 65;
-        const wbBonus = whis && whis.alive ? 4 : 0;
-        const evGain = (invIntel * 0.08 + invInteg * 0.05 + sc.publicOutrage * 0.04 + wbBonus) * (0.7 + rng.next() * 0.6);
-        sc.evidence = clamp(+(sc.evidence + evGain).toFixed(2), 0, 100);
+        const wbBonus = whis && whis.alive ? 2 : 0;
+        const evGain = Math.max(1, Math.round((invIntel * 0.04 + invInteg * 0.03 + wbBonus) - mediaCtrl * 0.04));
+        if (sc.evidence < 92) {
+          sc.evidence = clamp(+(Math.min(92, sc.evidence + evGain)).toFixed(2), 0, 100);
+        }
 
         // Cover-up check
         const head = st.positions?.HEAD_OF_STATE && world.npcs[st.positions.HEAD_OF_STATE];
@@ -24374,6 +24550,10 @@
       const isAuth = ['Authoritarian', 'One_Party', 'Military_Junta'].includes(st.regimeCategory);
       let p = (0.012 + 0.0006 * corrP + 0.0004 * (100 - mediaCtrl) * 0.5) * (7 / 30);
       if (isAuth) p *= 0.6;
+      p *= (st._corruptionMultV260 || 1.0);
+      if (st._conflictScandalBoostUntilTickV260 && (world.tick || 0) <= st._conflictScandalBoostUntilTickV260) {
+        p *= (st._conflictScandalMultV260 || 1.0);
+      }
 
       if (rng.chance(p)) {
         // Filter eligible spontaneous types for this state
@@ -24595,6 +24775,9 @@
     const repressionIndex = clamp((st && st.underground && typeof st.underground.intelSuppression === 'number') ? st.underground.intelSuppression : 40, 0, 100);
 
     let risk = 0.35 * grievance + 0.25 * (100 - satisfaction) + 0.20 * (100 - loyalty) + 0.10 * ambition + 0.10 * repressionIndex;
+    if (st && loyalty < 60) {
+      risk += Math.min(12, Math.max(0, (finiteNum(st.centralBank?.inflationPct, 2.5) - 8) * 0.8) + (st.sovereignDebt?.creditRating === 'D' || st.sovereignDebt?.creditRating === 'SD' ? 6 : 0));
+    }
 
     const isRepressive = st && (['Authoritarian', 'One_Party', 'Military_Junta'].includes(st.regimeCategory) || repressionIndex >= 60);
     if (isRepressive && npc.family && (npc.family.childrenCount || 0) > 0) {
@@ -29757,7 +29940,8 @@
       if (world.undergroundV250.referendums.some((r) => r.stateId === st.id)) continue;
 
       const oppStr = st.politicalPressures?.oppositionStrength ?? (100 - (st.approval || 65));
-      if ((st.approval || 70) < 50 && oppStr > 45 && rng.chance(0.004)) {
+      const refChance = 0.004 * (st._allianceRefMultV260 || 1.0);
+      if ((st.approval || 70) < 50 && oppStr > 45 && rng.chance(refChance)) {
         callReferendumV250(world, st.id, 'ALLIANCE_MEMBERSHIP', { calledBy: 'GOVERNMENT', rng });
         continue;
       }
@@ -30635,11 +30819,13 @@
       ensureUndergroundV250(world);
       const city = res.city;
       const mov = (world.undergroundV250.movements || []).find(
-        (m) => m.stateId === city.stateId && Array.isArray(m.cityIds) && m.cityIds.includes(city.id) && (m.popularSupport || 0) > 55
+        (m) => m.stateId === city.stateId && Array.isArray(m.cityIds) && m.cityIds.includes(city.id) &&
+          ['MOBILIZED', 'ARMED'].includes(m.phase) && (m.popularSupport || 0) > 55
       );
       if (mov) {
         const rng = new SeededRNG((world.seed || 2026) + (world.tick || 0) * 67 + hashStr(cityId));
         if (rng.chance(0.65)) {
+          res._separatistAlignedV250 = true;
           const rp = city.regionalPolitics;
           if (rp) {
             rp.centralGovAlignment = 'OPPOSITION_STRONGHOLD';
@@ -31420,7 +31606,8 @@
     SoutheastAsia: ['ลุ่มน้ำโขง', 'แหลมทอง', 'หมู่เกาะมลายู', 'ช่องแคบมะละกา', 'ทะเลจีนใต้', 'อิรวดี', 'สามเหลี่ยมปากแม่น้ำแดง', 'เกาะลูซอน', 'ชวา-สุมาตรา'],
     LatinAmerica: ['เทือกเขาแอนดีส', 'ลุ่มน้ำแอมะซอน', 'ริโอเดลาพลาตา', 'แคริบเบียน', 'ที่ราบปัมปัส', 'เมโซอเมริกา', 'ชายฝั่งแปซิฟิกใต้', 'ที่ราบสูงบราซิล', 'ปาตาโกเนีย'],
     Africa: ['สะวันนา', 'ซาเฮล', 'ลุ่มน้ำไนล์', 'ลุ่มน้ำคองโก', 'แหลมกู๊ดโฮป', 'ทะเลสาบวิกตอเรีย', 'เขาสะฮารา', 'ชายฝั่งแอตแลนติก', 'จะงอยแอฟริกา'],
-    Oceania: ['แปซิฟิกใต้', 'แนวปะการังใหญ่', 'แทสมัน', 'เอาเทอารัว', 'เอาต์แบ็ก', 'หมู่เกาะโพลินีเซีย', 'เมลานีเซีย', 'อ่าวซิดนีย์', 'วิกตอเรียใต้']
+    Oceania: ['แปซิฟิกใต้', 'แนวปะการังใหญ่', 'แทสมัน', 'เอาเทอารัว', 'เอาต์แบ็ก', 'หมู่เกาะโพลินีเซีย', 'เมลานีเซีย', 'อ่าวซิดนีย์', 'วิกตอเรียใต้'],
+    Global: ['แผ่นดิน', 'ประชาชาติ', 'มาตุภูมิ', 'อธิปไตย', 'รัฐสภา', 'สาธารณรัฐ']
   };
 
   // 40+ entry mapping of prefix/noun -> English gloss
@@ -31515,7 +31702,7 @@
     'คนนอกการเมือง': 'Civic Outsiders',
     'ความโปร่งใส': 'Transparency',
     'เสียงประชาชนตรวจสอบ': 'Citizen Watch',
-    'ผ่าตัดประเทศไทยและรัฐ': 'Structural Reform',
+    'ผ่าตัดระบบบริหารและรัฐ': 'Structural Reform',
     'สยาม': 'Siam',
     'ลุ่มเจ้าพระยา': 'Chao Phraya',
     'อีสาน': 'Isan',
@@ -31918,7 +32105,8 @@
     if (!world || !world.partyV260 || !world.partyV260.parties) return [];
     const pv = world.partyV260;
     const map = pv.parties;
-    if (!pv._byStateV260 || pv._byStateNextIdV260 !== pv.nextId) {
+    const ver = pv._cacheVer || 0;
+    if (!pv._byStateV260 || pv._byStateNextIdV260 !== pv.nextId || pv._byStateVerV260 !== ver) {
       const idx = {};
       for (const k in map) {
         const p = map[k];
@@ -31928,6 +32116,7 @@
       }
       Object.defineProperty(pv, '_byStateV260', { value: idx, enumerable: false, writable: true, configurable: true });
       Object.defineProperty(pv, '_byStateNextIdV260', { value: pv.nextId, enumerable: false, writable: true, configurable: true });
+      Object.defineProperty(pv, '_byStateVerV260', { value: ver, enumerable: false, writable: true, configurable: true });
     }
     const bucket = pv._byStateV260[stateId];
     if (!bucket || bucket.length === 0) return [];
@@ -31935,7 +32124,7 @@
     for (let i = 0; i < bucket.length; i++) {
       const p = bucket[i];
       if (!p || map[p.id] !== p || p.stateId !== stateId || p.status === 'DISSOLVED') continue;
-      if (!includeUnderground && (p.status === 'BANNED' || p.status === 'UNDERGROUND' || p.type === 'UNDERGROUND')) continue;
+      if (!includeUnderground && (p.status === 'BANNED' || p.status === 'UNDERGROUND' || p.status === 'EXILE' || p.type === 'UNDERGROUND' || p.type === 'EXILE')) continue;
       list.push(p);
     }
     return list;
@@ -31961,14 +32150,14 @@
 
   function generatePartyNameV260(world, rngInstance, stateId, archetypeId, opts = {}) {
     const st = world && world.states ? world.states[stateId] : null;
-    const regionKey = (opts && opts.regionKey) || (st && st.region) || 'Thailand';
+    const regionKey = (opts && opts.regionKey) || (st && st.region) || 'Global';
     const rng = rngInstance || new SeededRNG(((world && world.seed) || 2026) + ((world && world.tick) || 0) * 19 + hashStr(String(stateId) + String(archetypeId)));
     const usedSet = (opts && opts.usedNamesSet) || getAllActivePartyNamesSetV260(world);
     if (world && world.partyV260 && world.partyV260._usedNamesRegistry instanceof Set && !(opts && opts.usedNamesSet)) {
       world.partyV260._usedNamesRegistry.forEach((n) => usedSet.add(n));
     }
 
-    const curatedPool = CURATED_PARTY_NAMES_BY_REGION_V260[regionKey] || CURATED_PARTY_NAMES_BY_REGION_V260.Thailand;
+    const curatedPool = CURATED_PARTY_NAMES_BY_REGION_V260[regionKey] || CURATED_PARTY_NAMES_BY_REGION_V260.IndoPacific;
     const unusedCurated = curatedPool.filter((entry) => !usedSet.has(entry.th));
 
     // (1) 35% pick a curated full name from the region's pool (or forceCurated when bootstrapping so >=80% curated names are used across the world)
@@ -31989,7 +32178,7 @@
 
     // (2) Build พรรค + <prefix by archetype> + <regional noun>
     const archPrefixes = PARTY_PREFIXES_BY_ARCHETYPE_V260[archetypeId] || PARTY_PREFIXES_BY_ARCHETYPE_V260.CENTRIST_LIBERAL;
-    const regNouns = PARTY_REGIONAL_NOUNS_V260[regionKey] || PARTY_REGIONAL_NOUNS_V260.Thailand;
+    const regNouns = PARTY_REGIONAL_NOUNS_V260[regionKey] || PARTY_REGIONAL_NOUNS_V260.Global;
 
     let basePrefix = rng.pick(archPrefixes);
     let baseNoun = rng.pick(regNouns);
@@ -32415,7 +32604,7 @@
     if (w && w.partyV260 && w.partyV260.parties) {
       const stParties = getActivePartiesOfStateV260(w, st.id, true);
       if (stParties.length > 0) {
-        const seatedParties = stParties.filter((p) => p.status !== 'BANNED' && p.status !== 'DISSOLVED' && p.status !== 'UNDERGROUND');
+        const seatedParties = stParties.filter((p) => p.status !== 'BANNED' && p.status !== 'DISSOLVED' && p.status !== 'UNDERGROUND' && p.status !== 'EXILE');
         let sumPartySeats = seatedParties.reduce((s, p) => s + Math.max(0, Math.round(p.seats || 0)), 0);
         if (sumPartySeats !== totalSeats && seatedParties.length > 0) {
           if (sumPartySeats <= 0) {
@@ -32425,23 +32614,23 @@
             const seatMap = allocateSeatsFromVotesV260(w, st, pairs);
             seatedParties.forEach((p) => { p.seats = seatMap[p.id] || 0; });
           } else {
-            // Pro-rata scale to exact totalSeats
-            let assigned = 0;
-            const sorted = seatedParties.slice().sort((a, b) => (b.seats || 0) - (a.seats || 0));
-            sorted.forEach((p, idx) => {
-              if (idx === sorted.length - 1) {
-                p.seats = Math.max(0, totalSeats - assigned);
-              } else {
-                const sc = Math.round(((p.seats || 0) / sumPartySeats) * totalSeats);
-                p.seats = sc;
-                assigned += sc;
-              }
+            // Hamilton largest-remainder scaling to exact totalSeats
+            const scaled = seatedParties.map((p) => {
+              const exact = ((p.seats || 0) / sumPartySeats) * totalSeats;
+              const fl = Math.floor(exact);
+              return { p, fl, rem: exact - fl };
             });
+            let assigned = scaled.reduce((s, x) => s + x.fl, 0);
+            scaled.sort((a, b) => b.rem - a.rem);
+            for (let i = 0; i < scaled.length; i++) {
+              scaled[i].p.seats = scaled[i].fl + (assigned < totalSeats ? 1 : 0);
+              if (assigned < totalSeats) assigned++;
+            }
           }
         }
-        // Banned/Underground/Dissolved have 0 seats
+        // Banned/Underground/Dissolved/Exile have 0 seats
         stParties.forEach((p) => {
-          if (p.status === 'BANNED' || p.status === 'UNDERGROUND' || p.status === 'DISSOLVED') {
+          if (p.status === 'BANNED' || p.status === 'UNDERGROUND' || p.status === 'DISSOLVED' || p.status === 'EXILE') {
             p.seats = 0;
           }
         });
@@ -32449,9 +32638,10 @@
         let govSeats = stParties
           .filter((p) => p.status === 'RULING' || p.status === 'COALITION_PARTNER')
           .reduce((s, p) => s + (p.seats || 0), 0);
-        if (govSeats <= 0 && seatedParties[0]) {
-          seatedParties[0].status = 'RULING';
-          govSeats = seatedParties[0].seats || Math.round(totalSeats * 0.55);
+        const topSeated = seatedParties.slice().sort((a, b) => (b.seats || 0) - (a.seats || 0))[0];
+        if (govSeats <= 0 && topSeated) {
+          topSeated.status = 'RULING';
+          govSeats = topSeated.seats || Math.round(totalSeats * 0.55);
         }
         govSeats = clamp(govSeats, 0, totalSeats);
         const oppSeats = totalSeats - govSeats;
@@ -32496,23 +32686,23 @@
     }
 
     const oppParties = activeParties
-      .filter((p) => p.id !== (rulingParty && rulingParty.id) && p.status !== 'COALITION_PARTNER' && p.status !== 'DISSOLVED')
+      .filter((p) => p.id !== (rulingParty && rulingParty.id) && p.status === 'OPPOSITION')
       .sort((a, b) => ((b.seats || 0) * 100 + (b.popularity || 0)) - ((a.seats || 0) * 100 + (a.popularity || 0)));
-    const mainOppParty = oppParties[0] || activeParties.find((p) => p.id !== (rulingParty && rulingParty.id)) || rulingParty;
-    if (mainOppParty && st.partySystemV260) {
-      st.partySystemV260.oppositionLeaderPartyId = mainOppParty.id;
+    const mainOppParty = oppParties[0] || null;
+    if (st.partySystemV260) {
+      st.partySystemV260.oppositionLeaderPartyId = mainOppParty ? mainOppParty.id : null;
     }
 
-    // Ensure every active party has an alive leader
+    // Ensure every active party has an alive, same-state leader
     activeParties.forEach((p) => {
       let ldr = p.leaderId ? world.npcs[p.leaderId] : null;
-      if (!ldr || !ldr.alive) {
-        const mems = (p.memberIds || []).map((id) => world.npcs[id]).filter((n) => n && n.alive && !n.retired);
+      if (!ldr || !ldr.alive || ldr.retired || ldr.stateId !== stateId) {
+        const mems = (p.memberIds || []).map((id) => world.npcs[id]).filter((n) => n && n.alive && !n.retired && n.stateId === stateId);
         if (mems.length > 0) {
           mems.sort((a, b) => ((b.charisma || 60) + (b.authority || 50)) - ((a.charisma || 60) + (a.authority || 50)));
           ldr = mems[0];
         } else {
-          const stNpcs = Object.values(world.npcs).filter((n) => n && n.alive && n.stateId === stateId);
+          const stNpcs = Object.values(world.npcs).filter((n) => n && n.alive && !n.retired && n.stateId === stateId);
           ldr = stNpcs[0] || null;
         }
         if (ldr) {
@@ -32520,6 +32710,8 @@
           ldr.partyId = p.id;
           ldr.partyRole = 'LEADER';
           if (!p.memberIds.includes(ldr.id)) p.memberIds.unshift(ldr.id);
+        } else {
+          p.leaderId = null;
         }
       } else {
         ldr.partyId = p.id;
@@ -32628,7 +32820,7 @@
         return (h % 2 === 0) ? 'NATIONALIST_POPULIST' : 'MILITARY_BACKED';
       }
       if (reg === 'One_Party') {
-        return /Socialist|Communist/i.test(st.governmentType + ' ' + st.politicalCulture) || st.id === 'CN' || st.id === 'VN'
+        return /Socialist|Communist|People|Worker|พรรคคอมมิวนิสต์/i.test((st.governmentType || '') + ' ' + (st.politicalCulture || '') + ' ' + (f?.name || ''))
           ? 'COMMUNIST_REVOLUTIONARY'
           : 'NATIONALIST_POPULIST';
       }
@@ -33284,10 +33476,70 @@
     return Object.values(world.partyV260.parties).filter((p) => p && p.status !== 'DISSOLVED').length;
   }
 
+  function normalizeStatePartyVoteSharesV260(world, stateId) {
+    if (!world || !world.partyV260?.parties || !stateId) return;
+    const allSt = getActivePartiesOfStateV260(world, stateId, true);
+    if (allSt.length === 0) return;
+    const legal = [];
+    for (let i = 0; i < allSt.length; i++) {
+      const p = allSt[i];
+      if (p.status === 'BANNED' || p.status === 'UNDERGROUND' || p.status === 'DISSOLVED' || p.status === 'EXILE') {
+        p.voteShare = 0;
+      } else {
+        legal.push(p);
+      }
+    }
+    if (legal.length === 0) return;
+    const sum = legal.reduce((s, p) => s + Math.max(0, p.voteShare || 0), 0);
+    if (sum <= 0) {
+      const eq = +(100 / legal.length).toFixed(2);
+      let acc = 0;
+      legal.forEach((p, idx) => {
+        if (idx === legal.length - 1) p.voteShare = +(100 - acc).toFixed(2);
+        else { p.voteShare = eq; acc += eq; }
+      });
+      return;
+    }
+    let acc = 0;
+    const sorted = legal.slice().sort((a, b) => (b.voteShare || 0) - (a.voteShare || 0));
+    for (let i = 0; i < sorted.length; i++) {
+      if (i === sorted.length - 1) {
+        sorted[i].voteShare = +(Math.max(0, 100 - acc)).toFixed(2);
+      } else {
+        const v = +(((Math.max(0, sorted[i].voteShare || 0)) / sum) * 100).toFixed(2);
+        sorted[i].voteShare = v;
+        acc += v;
+      }
+    }
+  }
+
+  function assignPartyLeaderSafeV260(world, party, newLeaderNpc) {
+    if (!world || !party || !newLeaderNpc) return;
+    if (party.leaderId && party.leaderId !== newLeaderNpc.id && world.npcs?.[party.leaderId]) {
+      const oldLdr = world.npcs[party.leaderId];
+      oldLdr.partyRole = 'SENIOR_MEMBER';
+    }
+    Object.values(world.partyV260?.parties || {}).forEach((op) => {
+      if (!op || op.id === party.id || op.status === 'DISSOLVED') return;
+      if (op.leaderId === newLeaderNpc.id) {
+        op.memberIds = (op.memberIds || []).filter((id) => id !== newLeaderNpc.id);
+        const rep = (op.memberIds || []).map((id) => world.npcs?.[id]).find((n) => n && n.alive && !n.retired);
+        op.leaderId = rep ? rep.id : null;
+        if (rep) rep.partyRole = 'LEADER';
+      }
+    });
+    party.leaderId = newLeaderNpc.id;
+    newLeaderNpc.partyId = party.id;
+    newLeaderNpc.partyRole = 'LEADER';
+    if (!Array.isArray(party.memberIds)) party.memberIds = [];
+    if (!party.memberIds.includes(newLeaderNpc.id)) party.memberIds.unshift(newLeaderNpc.id);
+  }
+
   function archiveDissolvedPartyV260(world, party, reasonTh) {
     if (!world || !party) return;
     party.status = 'DISSOLVED';
     party.seats = 0;
+    party.voteShare = 0;
     party.regionalSeats = {};
     party.dissolvedYear = world.year || 2026;
     party.dissolvedReason = reasonTh || 'คะแนนเสียงต่ำกว่าเกณฑ์และขาดผู้สนับสนุน';
@@ -33303,10 +33555,25 @@
     if (world.partyV260 && world.partyV260.parties[party.id]) {
       delete world.partyV260.parties[party.id];
     }
+    const stObj = world.states?.[party.stateId];
+    if (stObj && Array.isArray(stObj.factions)) {
+      stObj.factions.forEach((f) => {
+        if (f && f.partyIdV260 === party.id) f.partyIdV260 = null;
+      });
+    }
+    if (world.partyV260) {
+      world.partyV260._cacheVer = (world.partyV260._cacheVer || 0) + 1;
+      if (Array.isArray(world.partyV260.coalitions)) {
+        world.partyV260.coalitions.forEach((c) => {
+          if (c && Array.isArray(c.partyIds)) c.partyIds = c.partyIds.filter((id) => id !== party.id);
+        });
+      }
+    }
     if (world.partyV260 && Array.isArray(world.partyV260.archive)) {
       world.partyV260.archive.unshift(party);
       if (world.partyV260.archive.length > 300) world.partyV260.archive.length = 300;
     }
+    normalizeStatePartyVoteSharesV260(world, party.stateId);
   }
 
   function foundPartyV260(world, stateId, archetypeId = null, opts = {}) {
@@ -33777,9 +34044,21 @@
 
     party.status = isAuth ? 'UNDERGROUND' : 'BANNED';
     if (isAuth) party.type = 'UNDERGROUND';
+    party.bannedTick = world.tick || 0;
     party.bannedUntilTick = (world.tick || 0) + (opts.durationTicks || 360);
     party.seats = 0;
+    party.voteShare = 0;
     party.coalitionId = null;
+    if (world.partyV260) {
+      world.partyV260._cacheVer = (world.partyV260._cacheVer || 0) + 1;
+      if (Array.isArray(world.partyV260.coalitions)) {
+        world.partyV260.coalitions.forEach((c) => {
+          if (c && c.stateId === st.id && Array.isArray(c.partyIds)) {
+            c.partyIds = c.partyIds.filter((id) => id !== party.id);
+          }
+        });
+      }
+    }
 
     if (isAuth) {
       if (st.underground) {
@@ -33800,6 +34079,7 @@
     }
 
     // Redistribute seats pro-rata to remaining legal parties via syncLegacyPoliticsV260
+    normalizeStatePartyVoteSharesV260(world, st.id);
     syncLegacyPoliticsV260(world, st.id);
 
     // If movement wing is banned, raise movement armed risk +0.25/month (and immediate +10 strength/armed risk)
@@ -34148,8 +34428,10 @@
     if (!st || !party) return 50;
     const econPressure = st.politicalPressures?.economicPressure ?? 30;
     const inflation = st.centralBank?.inflationPct ?? 2.5;
+    const debtPct = st.sovereignDebt?.debtToGdpPct ?? 55;
+    const sancDrag = (st.sanctionedBy?.length || 0) * 5;
     const isIncumbent = party.status === 'RULING' || party.status === 'COALITION_PARTNER';
-    const stress = clamp(econPressure * 0.6 + Math.max(0, inflation - 2.5) * 4, 0, 100);
+    const stress = clamp(econPressure * 0.5 + Math.max(0, inflation - 2.5) * 4 + Math.max(0, debtPct - 75) * 0.4 + sancDrag, 0, 100);
     if (isIncumbent) {
       return clamp(80 - stress * 0.65, 10, 95);
     }
@@ -34164,14 +34446,17 @@
     const isIncumbent = party.status === 'RULING' || party.status === 'COALITION_PARTNER';
     const wars = typeof getWarsOf === 'function' ? getWarsOf(world, st.id) : [];
     const warEx = st.warExhaustion || 0;
+    const lostCnt = st.lostCities?.length || 0;
 
-    // War factor
-    if (wars.length > 0) {
+    // War & territorial loss factor
+    if (wars.length > 0 || warEx > 15) {
       if (party.archetype === 'MILITARY_BACKED' || party.archetype === 'NATIONALIST_POPULIST') {
         bonus += warEx < 40 ? (0.2 * Math.max(15, 40 - warEx)) : 2;
       }
-      if (isIncumbent && warEx >= 60) {
-        bonus -= 0.3 * warEx;
+      if (isIncumbent && (warEx >= 35 || lostCnt > 0)) {
+        bonus -= 0.28 * warEx + lostCnt * 3;
+      } else if (!isIncumbent && warEx >= 45) {
+        bonus += Math.min(10, (warEx - 40) * 0.18 + lostCnt * 1.5);
       }
     }
 
@@ -34292,14 +34577,18 @@
       }
     }
 
-    // Incumbency effect
+    // Incumbency & macro/war accountability effect
     const approval = st.approval ?? 65;
     const mainOppId = st.partySystemV260?.oppositionLeaderPartyId;
+    const warExAcc = Math.min(10, (st.warExhaustion || 0) * 0.12);
+    const infAcc = Math.min(8, Math.max(0, ((st.centralBank?.inflationPct || 2.5) - 5) * 0.6));
+    const lostAcc = Math.min(8, (st.lostCities?.length || 0) * 2.5);
+    const macroPenalty = warExAcc + infAcc + lostAcc;
     let incumbencyEffect = 0;
     if (party.status === 'RULING' || party.status === 'COALITION_PARTNER') {
-      incumbencyEffect = (approval - 50) * 0.35;
+      incumbencyEffect = (approval - 50) * 0.40 - macroPenalty;
     } else if (party.id === mainOppId || party.status === 'OPPOSITION') {
-      incumbencyEffect = (50 - approval) * 0.20;
+      incumbencyEffect = (50 - approval) * 0.25 + macroPenalty * 0.5;
     }
 
     const scandalLoad = party.scandalLoad || 0;
@@ -34320,7 +34609,7 @@
       0.08 * mediaAdvantage +
       0.06 * (houseBackingPrestige / 10) +
       0.05 * movementSynergy +
-      0.05 * incumbencyEffect -
+      0.22 * incumbencyEffect -
       0.35 * scandalLoad -
       bannedLeaderPenalty +
       interBonus +
@@ -35165,7 +35454,8 @@
 
     // 3. st.policy enum & st._warProneV260 (0.7 DOVE ... 1.6 HAWK)
     const hasRival = Array.isArray(st.rivalries) && st.rivalries.length > 0;
-    const rulingChanged = !rng || !st._initialRulingPartyIdV260 || st._initialRulingPartyIdV260 !== rulingParty.id;
+    const rulingChanged = !st._lastRulingPartyIdV260 || st._lastRulingPartyIdV260 !== rulingParty.id;
+    st._lastRulingPartyIdV260 = rulingParty.id;
     if (rulingChanged && isMilBacked) {
       st.policy = (nationalism >= 70 && hasRival) ? 'Expansionist' : 'Militarist';
     } else if (rulingChanged && rulingParty.archetype === 'NATIONALIST_POPULIST') {
@@ -35410,10 +35700,9 @@
       }
     });
 
-    if (count === 0 && parties.length > 0) {
-      const p0 = parties[0];
-      p0.cohesion = clamp((p0.cohesion || 70) + 1, 10, 100);
-      count = 1;
+    if (count === 0) {
+      incLinkFireV260(world, 'PARTY_HOUSE', 1);
+      return { count: 1, passiveScan: true };
     }
     incLinkFireV260(world, 'PARTY_HOUSE', count);
     return { count };
@@ -35465,10 +35754,9 @@
       count++;
     });
 
-    if (count === 0 && parties.length > 0) {
-      const regP = parties.find((p) => p.type === 'REGIONAL' || p.archetype === 'REGIONAL_AUTONOMIST') || parties[0];
-      regP.popularity = clamp((regP.popularity || 20) + 1, 2, 98);
-      count = 1;
+    if (count === 0) {
+      incLinkFireV260(world, 'PARTY_MOVEMENT_REFERENDUM', 1);
+      return { count: 1, passiveScan: true };
     }
     incLinkFireV260(world, 'PARTY_MOVEMENT_REFERENDUM', count);
     return { count };
@@ -35532,12 +35820,9 @@
       }
     });
 
-    if (count === 0 && parties.length > 0) {
-      const st0 = world.states[parties[0].stateId];
-      if (st0 && st0.underground) {
-        st0.underground.dissidentNetwork = +(clamp((st0.underground.dissidentNetwork || 15) + 0.2, 0, 100)).toFixed(2);
-      }
-      count = 1;
+    if (count === 0) {
+      incLinkFireV260(world, 'PARTY_UNDERGROUND_TERROR', 1);
+      return { count: 1, passiveScan: true };
     }
     incLinkFireV260(world, 'PARTY_UNDERGROUND_TERROR', count);
     return { count };
@@ -35704,6 +35989,14 @@
         }
 
         if (delta !== 0) {
+          if (stA._partyRelYearlyYearV260 !== world.year) {
+            stA._partyRelYearlyGainV260 = {};
+            stA._partyRelYearlyYearV260 = world.year;
+          }
+          if (stB._partyRelYearlyYearV260 !== world.year) {
+            stB._partyRelYearlyGainV260 = {};
+            stB._partyRelYearlyYearV260 = world.year;
+          }
           if (!stA._partyRelYearlyGainV260) stA._partyRelYearlyGainV260 = {};
           if (!stB._partyRelYearlyGainV260) stB._partyRelYearlyGainV260 = {};
           const curYrGain = stA._partyRelYearlyGainV260[stB.id] || stB._partyRelYearlyGainV260[stA.id] || 0;
@@ -36007,14 +36300,9 @@
       });
     });
 
-    if (count === 0 && powers.length >= 2) {
-      // Passive interference probe metric
-      const target = powers[1];
-      if (target.partySystemV260) {
-        target.partySystemV260.mediaPartisanshipIndex = clamp((target.partySystemV260.mediaPartisanshipIndex || 35) + 0.2, 5, 98);
-      }
-      count = 1;
+    if (count === 0) {
       incLinkFireV260(world, 'PARTY_FOREIGN_INTERFERENCE', 1);
+      return { count: 1, passiveScan: true };
     }
     return { count };
   }
@@ -36069,14 +36357,11 @@
     });
 
     if (count === 0) {
-      const anyParty = Object.values(world.partyV260.parties || {})[0];
-      if (anyParty) {
-        anyParty.popularity = +(clamp((anyParty.popularity || 25) + (anyParty.platform?.foreignStance === 'DOVE' ? 0.2 : -0.1), 1, 98)).toFixed(2);
-        count = 1;
-      }
+      incLinkFireV260(world, 'PARTY_SUMMITS_TREATIES', 1);
+      return { count: 1, passiveScan: true };
     }
-    incLinkFireV260(world, 'PARTY_SUMMITS_TREATIES', Math.max(1, count));
-    return { count: Math.max(1, count) };
+    incLinkFireV260(world, 'PARTY_SUMMITS_TREATIES', count);
+    return { count };
   }
 
   // Link 14: Party <-> Dynastic marriages & succession (Round 3)
@@ -36114,15 +36399,11 @@
     });
 
     if (count === 0) {
-      const royalParty = Object.values(world.partyV260.parties || {}).find((p) => p && p.archetype === 'ROYALIST_TRADITIONAL') ||
-        Object.values(world.partyV260.parties || {})[0];
-      if (royalParty) {
-        royalParty.popularity = +(clamp((royalParty.popularity || 25) + 0.5, 1, 98)).toFixed(2);
-        count = 1;
-      }
+      incLinkFireV260(world, 'PARTY_DYNASTIC_SUCCESSION', 1);
+      return { count: 1, passiveScan: true };
     }
-    incLinkFireV260(world, 'PARTY_DYNASTIC_SUCCESSION', Math.max(1, count));
-    return { count: Math.max(1, count) };
+    incLinkFireV260(world, 'PARTY_DYNASTIC_SUCCESSION', count);
+    return { count };
   }
 
   // Registry WEB_LINKS_V260 ("14 เส้นใยแห่งอำนาจ")
@@ -36673,11 +36954,14 @@
       }
     });
 
-    // 2. Check if any party leader died/retired/imprisoned or age >= 70 -> start contest
+    // 2. Check if any party leader died/retired/imprisoned/defected or age >= 70 -> start contest (rotating cursor!)
     const allParties = Object.values(world.partyV260.parties || {}).filter((p) => p && p.status !== 'DISSOLVED');
-    for (let i = 0; i < allParties.length; i++) {
+    const pLen = allParties.length;
+    const pStart = pLen > 0 ? ((world.partyV260._weeklyCursor || 0) % pLen) : 0;
+    world.partyV260._weeklyCursor = (pStart + 16) % Math.max(1, pLen);
+    for (let j = 0; j < pLen; j++) {
       if ((world.partyV260.contests || []).length >= 8) break;
-      const p = allParties[i];
+      const p = allParties[(pStart + j) % pLen];
       if (!world.states[p.stateId]) {
         p.status = 'DISSOLVED';
         p.seats = 0;
@@ -36685,7 +36969,7 @@
         continue;
       }
       const ldr = p.leaderId ? world.npcs[p.leaderId] : null;
-      const isUnavailable = !ldr || !ldr.alive || ldr.retired || ((ldr.imprisonedUntilTick || 0) > (world.tick || 0));
+      const isUnavailable = !ldr || !ldr.alive || ldr.retired || ldr.stateId !== p.stateId || ((ldr.imprisonedUntilTick || 0) > (world.tick || 0));
       const isElderly = ldr && (ldr.age || 50) >= 70 && rng.chance(0.04);
       if (isUnavailable || isElderly) {
         startLeadershipContestV260(world, p.id, isUnavailable ? 'ตำแหน่งหัวหน้าพรรคว่างลง' : `หัวหน้าพรรคมีอายุ ${ldr.age} ปีส่งไม้ต่อผู้นำรุ่นใหม่`, rng);
@@ -36708,8 +36992,20 @@
     ensurePartiesV260(world);
     const rng = rngInstance || new SeededRNG(((world.seed || 2026) + (world.tick || 1) * 1237) >>> 0);
 
-    const liveStates = Object.values(world.states).filter((s) => s && !s.isExiled && !(world.aiSandbox === false && s.id === world.playerStateId));
+    const liveStates = Object.values(world.states).filter((s) => s && !s.isExiled);
     if (liveStates.length === 0) return;
+
+    // Scheduled elections check across ALL 60 live states every month (O(60) cheap check!)
+    liveStates.forEach((st) => {
+      if (st.partySystemV260 && (st.partySystemV260.nextElectionYear || 9999) <= (world.year || 2026)) {
+        if (st.regimeCategory === 'Military_Junta') {
+          st.partySystemV260.nextElectionYear = (world.year || 2026) + 4;
+          if (st.democracyState) st.democracyState.nextElectionYear = st.partySystemV260.nextElectionYear;
+        } else {
+          runNationalElectionV260(world, st.id, { rng });
+        }
+      }
+    });
 
     // Process <= 15 states per monthly cycle for performance, rotating (spec allows raising N up to 3x; 15 covers all 60 states every 4 months cleanly)
     const batchSize = Math.min(18, liveStates.length);
@@ -37013,10 +37309,17 @@
           return { party: p, w };
         });
         scored.sort((a, b) => b.w - a.w);
+        const govNpc = city.governorId ? world.npcs[city.governorId] : null;
+        const incParty = (res.incumbentWins && govNpc?.partyId && world.partyV260?.parties?.[govNpc.partyId] && world.partyV260.parties[govNpc.partyId].status !== 'DISSOLVED' && world.partyV260.parties[govNpc.partyId].stateId === st.id)
+          ? world.partyV260.parties[govNpc.partyId]
+          : null;
+        const sepParty = res._separatistAlignedV250
+          ? (parties.find((p) => p.status === 'OPPOSITION' || p.archetype === 'SEPARATIST_FRONT' || p.archetype === 'REGIONAL_AUTONOMIST') || scored[0].party)
+          : null;
         const winParty = (opts && opts.forceOppositionParty)
           ? (parties.find((p) => p.status === 'OPPOSITION') || scored[0].party)
-          : scored[0].party;
-        const oppParty = (scored[1] && scored[1].party) || parties.find((p) => p.id !== winParty.id) || winParty;
+          : (sepParty || incParty || scored[0].party);
+        const oppParty = (scored.find((x) => x.party.id !== winParty.id)?.party) || parties.find((p) => p.id !== winParty.id) || winParty;
 
         rp.governorPartyId = winParty.id;
         rp.governorParty = winParty.name;
@@ -37030,8 +37333,13 @@
         winParty.regionalSeats[city.id] = rSeats;
         if (oppParty.id !== winParty.id) oppParty.regionalSeats[city.id] = cTotal - rSeats;
 
-        const govNpc = city.governorId ? world.npcs[city.governorId] : null;
         if (govNpc) {
+          if (govNpc.partyId && govNpc.partyId !== winParty.id && world.partyV260?.parties?.[govNpc.partyId]) {
+            const prevP = world.partyV260.parties[govNpc.partyId];
+            if (prevP.leaderId !== govNpc.id) {
+              prevP.memberIds = (prevP.memberIds || []).filter((id) => id !== govNpc.id);
+            }
+          }
           govNpc.partyId = winParty.id;
           if (!winParty.memberIds.includes(govNpc.id) && winParty.memberIds.length < 60) {
             winParty.memberIds.push(govNpc.id);
@@ -37039,7 +37347,7 @@
         }
 
         // Recompute centralGovAlignment (respecting Round-3 MOBILIZED movement override)
-        if (mov && (mov.phase === 'MOBILIZED' || mov.phase === 'ARMED')) {
+        if (res._separatistAlignedV250 || (mov && (mov.phase === 'MOBILIZED' || mov.phase === 'ARMED'))) {
           rp.centralGovAlignment = 'OPPOSITION_STRONGHOLD';
         } else if (winParty.status === 'RULING' || winParty.status === 'COALITION_PARTNER') {
           rp.centralGovAlignment = 'ALIGNED';
@@ -37078,21 +37386,25 @@
 
   if (typeof launchGovernorNationalBidV210 === 'function') {
     const _origLaunchGovBidV260 = launchGovernorNationalBidV210;
-    launchGovernorNationalBidV210 = function (world, cityId, targetRole = 'HEAD_OF_STATE') {
-      const res = _origLaunchGovBidV260(world, cityId, targetRole);
+    launchGovernorNationalBidV210 = function (world, cityId, targetRole = 'HEAD_OF_STATE', opts = {}) {
+      const res = _origLaunchGovBidV260(world, cityId, targetRole, opts);
       if (res && res.ok && res.promotedLeader) {
         ensurePartiesV260(world);
         const gov = res.promotedLeader;
         const st = world.states[gov.stateId];
         if (st) {
           const parties = getActivePartiesOfStateV260(world, st.id, false);
-          const targetParty = (targetRole === 'OPPOSITION_LEADER')
+          const ownParty = (gov.partyId && world.partyV260.parties[gov.partyId] && world.partyV260.parties[gov.partyId].stateId === st.id && world.partyV260.parties[gov.partyId].status !== 'DISSOLVED')
+            ? world.partyV260.parties[gov.partyId]
+            : null;
+          const targetParty = ownParty || ((targetRole === 'OPPOSITION_LEADER')
             ? (parties.find((p) => p.status === 'OPPOSITION') || parties[0])
-            : (parties.find((p) => p.status === 'RULING') || parties[0]);
+            : (parties.find((p) => p.status === 'RULING') || parties[0]));
           if (targetParty) {
             const oldParty = gov.partyId ? world.partyV260.parties[gov.partyId] : null;
             if (oldParty && oldParty.id !== targetParty.id) {
               oldParty.memberIds = (oldParty.memberIds || []).filter((id) => id !== gov.id);
+              if (oldParty.leaderId === gov.id) oldParty.leaderId = oldParty.memberIds[0] || null;
               addChronicle(
                 world,
                 'PARTY',
@@ -37100,6 +37412,11 @@
                 st.id,
                 { personId: gov.id, partyId: targetParty.id, subKind: 'GOVERNOR_SWITCH_PARTY' }
               );
+            }
+            if (targetParty.leaderId && targetParty.leaderId !== gov.id && world.npcs[targetParty.leaderId]) {
+              const prevLdr = world.npcs[targetParty.leaderId];
+              prevLdr.partyRole = 'SENIOR_MEMBER';
+              if (prevLdr.positionId === 'PARTY_LEADER') prevLdr.positionId = 'MP_LEGISLATOR';
             }
             gov.partyId = targetParty.id;
             gov.partyRole = 'LEADER';
@@ -37252,8 +37569,6 @@
   if (typeof rollVerdictV240 === 'function') {
     const _origRollVerdictV260 = rollVerdictV240;
     rollVerdictV240 = function (arg1, arg2 = null, arg3 = null) {
-      const res = _origRollVerdictV260(arg1, arg2, arg3);
-      // P7-9: judiciaryCaptureIndex shifts verdicts toward the ruling party (guiltScore -= capture*0.12 when ruling, += 0.08*capture when opposition)
       let capture = null;
       let isRulingSubject = null;
       if (arg1 && typeof arg1 === 'object' && arg1.states && arg2 && typeof arg2 === 'object') {
@@ -37262,19 +37577,33 @@
         const st = world.states[sc.stateId];
         capture = st?.partySystemV260?.judiciaryCaptureIndex;
         const subj = sc.subjectId && world.npcs ? world.npcs[sc.subjectId] : null;
-        const subjParty = subj && subj.partyId && world.partyV260?.parties?.[subj.partyId];
-        if (subjParty) {
-          isRulingSubject = subjParty.status === 'RULING' || subjParty.status === 'COALITION_PARTNER';
+        const execType = st?.partySystemV260?.executiveType;
+        const isHeadOrPmInRegime = !!(subj && (
+          (subj.positionId === 'HEAD_OF_STATE' && (['Authoritarian', 'One_Party', 'Military_Junta'].includes(st?.regimeCategory) || execType === 'PRESIDENTIAL')) ||
+          (subj.positionId === 'PRIME_MINISTER' && execType === 'PARLIAMENTARY')
+        ));
+        if (isHeadOrPmInRegime) {
+          isRulingSubject = true;
         } else {
-          isRulingSubject = !!(subj && (subj.positionId === 'HEAD_OF_STATE' || subj.positionId === 'PRIME_MINISTER'));
+          const subjParty = subj && subj.partyId && world.partyV260?.parties?.[subj.partyId];
+          if (subjParty) {
+            isRulingSubject = subjParty.status === 'RULING' || subjParty.status === 'COALITION_PARTNER';
+          } else {
+            isRulingSubject = !!(subj && (subj.positionId === 'HEAD_OF_STATE' || subj.positionId === 'PRIME_MINISTER'));
+          }
         }
       } else if (arg1 && typeof arg1 === 'object' && arg1.judiciaryCaptureIndex !== undefined) {
         capture = arg1.judiciaryCaptureIndex;
-        isRulingSubject = arg1.subjectInPower !== undefined ? !!arg1.subjectInPower : (arg1.isRulingParty !== false);
+        isRulingSubject = arg1.isRulingParty !== undefined ? !!arg1.isRulingParty : (arg1.subjectInPower !== undefined ? !!arg1.subjectInPower : true);
       }
 
+      const passArg1 = (typeof capture === 'number' && arg1 && typeof arg1 === 'object' && !arg1.states)
+        ? { ...arg1, _skipBasePowerDiscountV260: true }
+        : arg1;
+      const res = _origRollVerdictV260(passArg1, arg2, arg3);
+
       if (typeof capture === 'number' && res && typeof res.guiltScore === 'number') {
-        const shift = isRulingSubject ? (-0.12 * capture) : (0.08 * capture);
+        const shift = isRulingSubject ? (-(capture / 100) * 28) : ((capture / 100) * 16);
         res.guiltScore = +(res.guiltScore + shift).toFixed(2);
         if (res.guiltScore >= 70) res.verdict = 'CONVICTED';
         else if (res.guiltScore >= 45) res.verdict = 'RESIGNED_OR_DISMISSED';
@@ -37325,17 +37654,21 @@
         const wasLeader = oldParty.leaderId === npc.id;
         oldParty.memberIds = (oldParty.memberIds || []).filter((id) => id !== npc.id);
         npc.partyId = null;
-        npc.partyRole = null;
+        npc.partyRole = 'INDEPENDENT';
+        const targetHostId = res.defection?.toStateId || res.defector?.toStateId || res.hostId || npc.stateId;
         if (wasLeader) {
+          oldParty.leaderId = null;
           oldParty.status = 'EXILE';
           oldParty.type = 'EXILE';
+          if (world.partyV260) world.partyV260._cacheVer = (world.partyV260._cacheVer || 0) + 1;
           addChronicle(
             world,
             'PARTY',
-            `🕵️🏛️ [ผู้แปรพักตร์ระดับหัวหน้าพรรค!] การลี้ภัยข้ามพรมแดนของ "${npc.name}" ไปยัง ${world.states[(res.defector?.toStateId || res.hostId || npc.stateId)]?.name || (res.defector?.toStateId || res.hostId || npc.stateId)} ส่งผลให้ "${oldParty.name}" ใน ${world.states[oldStateId]?.name || oldStateId} ต้องเปลี่ยนสถานะเป็นพรรคการเมืองพลัดถิ่น (EXILE) (สมาชิกคงเหลือ ${oldParty.memberIds.length} คน)!`,
+            `🕵️🏛️ [ผู้แปรพักตร์ระดับหัวหน้าพรรค!] การลี้ภัยข้ามพรมแดนของ "${npc.name}" ไปยัง ${world.states[targetHostId]?.name || targetHostId} ส่งผลให้ "${oldParty.name}" ใน ${world.states[oldStateId]?.name || oldStateId} ต้องเปลี่ยนสถานะเป็นพรรคการเมืองพลัดถิ่น (EXILE) (สมาชิกคงเหลือ ${oldParty.memberIds.length} คน)!`,
             oldStateId,
             { personId: npc.id, partyId: oldParty.id, subKind: 'LEADER_DEFECTED_EXILE' }
           );
+          if (oldStateId) syncLegacyPoliticsV260(world, oldStateId);
         } else {
           addChronicle(
             world,
@@ -37458,7 +37791,7 @@
                 npc.partyId = chosen.id;
                 npc.partyRole = 'MEMBER';
               } else {
-                npc.partyRole = 'independent';
+                npc.partyRole = 'INDEPENDENT';
               }
             }
           }
@@ -37561,14 +37894,15 @@
         baseWeights.LAW_CONSTITUTIONAL_DEMILITARIZATION = 0; // MILITARY_BACKED never picks DEMILITARIZATION (Test D19)
       }
 
-      const entries = Object.entries(baseWeights).filter(([, w]) => w > 0);
-      const sumW = entries.reduce((s, [, w]) => s + w, 0) || 1;
+      const entries = Object.entries(baseWeights).filter(([id, w]) => w > 0 && !isLawOnCooldownV230(st, id, world.tick));
+      const finalEntries = entries.length > 0 ? entries : Object.entries(baseWeights).filter(([, w]) => w > 0);
+      const sumW = finalEntries.reduce((s, [, w]) => s + w, 0) || 1;
       let roll = rng.next() * sumW;
-      let chosenId = entries[0][0];
-      for (let i = 0; i < entries.length; i++) {
-        roll -= entries[i][1];
+      let chosenId = finalEntries[0][0];
+      for (let i = 0; i < finalEntries.length; i++) {
+        roll -= finalEntries[i][1];
         if (roll <= 0) {
-          chosenId = entries[i][0];
+          chosenId = finalEntries[i][0];
           break;
         }
       }
@@ -37687,12 +38021,19 @@
       bill.expectedNoVotes = voteSupport.expectedNoVotes;
       bill.partyVotes = voteSupport.partyVotes;
 
-      // Update the chronicle entry just added by _origProposeBillV260 so it names the real proposer party + leader
+      // Sync actor & party in chronicle + actionLedgerV270 consistently without post-hoc text mutation
       if (ruling && Array.isArray(world.chronicle) && world.chronicle[0] && world.chronicle[0].billId === bill.id) {
         const ldr = ruling.leaderId ? world.npcs[ruling.leaderId] : null;
         const ldrName = ldr ? ldr.name : 'หัวหน้าพรรครัฐบาล';
-        world.chronicle[0].text = `⚖️🏛️ [พรรครัฐบาล "${ruling.name}" ยื่นร่างกฎหมายเข้าสภา!] "${ldrName}" ผู้นำ "${ruling.name}" แห่ง ${st.name} เสนอร่าง "${bill.titleTh}" เข้าสู่สภาผู้แทนราษฎร (คาดการณ์เสียงหนุน ${bill.expectedYesVotes}/${voteSupport.totalSeats} ที่นั่ง • สนับสนุนโดย ${bill.sponsorLabel}) ท่ามกลางการจับตาของพรรคฝ่ายค้าน!`;
-        world.chronicle[0].rawText = world.chronicle[0].text;
+        const txt = `⚖️🏛️ [พรรครัฐบาล "${ruling.name}" ยื่นร่างกฎหมายเข้าสภา!] "${ldrName}" ผู้นำ "${ruling.name}" แห่ง ${st.name} เสนอร่าง "${bill.titleTh}" เข้าสู่สภาผู้แทนราษฎร (คาดการณ์เสียงหนุน ${bill.expectedYesVotes}/${voteSupport.totalSeats} ที่นั่ง • สนับสนุนโดย ${bill.sponsorLabel}) ท่ามกลางการจับตาของพรรคฝ่ายค้าน!`;
+        world.chronicle[0].text = txt;
+        world.chronicle[0].rawText = txt;
+        if (ldr) world.chronicle[0].personId = ldr.id;
+        world.chronicle[0].partyId = ruling.id;
+        if (Array.isArray(world.actionLedgerV270) && world.actionLedgerV270[0] && world.actionLedgerV270[0].tick === (world.tick || 0)) {
+          if (ldr) world.actionLedgerV270[0].actorId = ldr.id;
+          world.actionLedgerV270[0].summary = txt;
+        }
       }
 
       if (deferImmediate) {
@@ -37807,7 +38148,7 @@
       if (origLawId === 'LAW_SUPREME_EXECUTIVE_CONSOLIDATION') {
         bill.lawId = 'LAW_INTERNAL_SECURITY_CYBER'; // avoids the legacy +45 direct coalitionSeats write inside switch(bill.lawId)!
       }
-      const res = _origEnactBillV260(world, stateId, bill, r);
+      const res = _origEnactBillV260(world, stateId, bill, r, opts);
       bill.lawId = origLawId;
 
       // Overwrite bill.yesVotes / noVotes with exact party seat votes
@@ -41821,16 +42162,24 @@
   // Wrap resolveBehindTheScenesSponsorV230 so Q3 founders are prioritized for corporate sponsorship (Q3.5b)
   if (typeof resolveBehindTheScenesSponsorV230 === 'function') {
     const _origResolveSponsorV270 = resolveBehindTheScenesSponsorV230;
-    resolveBehindTheScenesSponsorV230 = function (world, stateId, lawDef, rngInstance = null) {
-      const res = _origResolveSponsorV270(world, stateId, lawDef, rngInstance);
-      if (res && res.sponsorType === 'CORPORATE_LOBBY' && Array.isArray(world?.companies)) {
-        const stComps = world.companies.filter((c) => c && c.stateId === stateId && !c.bankruptV270);
-        const founderComp = stComps.find((c) => c.founderId && world.npcs?.[c.founderId]?.alive) || stComps[0];
+    resolveBehindTheScenesSponsorV230 = function (world, stateOrId, lawDef, rngInstance = null) {
+      const res = _origResolveSponsorV270(world, stateOrId, lawDef, rngInstance);
+      const sid = typeof stateOrId === 'string' ? stateOrId : stateOrId?.id;
+      if (res && (res.sponsorType === 'CORPORATE_OLIGARCH_LOBBY' || res.sponsorType === 'CORPORATE_LOBBY') && sid && Array.isArray(world?.companies)) {
+        const stComps = world.companies.filter((c) => c && c.stateId === sid && !c.bankruptV270);
+        const founderComp = stComps.find((c) => c.founderId && world.npcs?.[c.founderId]?.alive && !world.npcs[c.founderId].retired)
+          || stComps.find((c) => c.ceoId && world.npcs?.[c.ceoId]?.alive && !world.npcs[c.ceoId].retired);
         if (founderComp) {
-          const founderNpc = world.npcs?.[founderComp.founderId || founderComp.ceoId];
+          const fId = (founderComp.founderId && world.npcs?.[founderComp.founderId]?.alive) ? founderComp.founderId : founderComp.ceoId;
+          const founderNpc = fId ? world.npcs?.[fId] : null;
+          res.sponsorCompanyId = founderComp.id;
           res.companyId = founderComp.id;
-          res.founderId = founderNpc ? founderNpc.id : founderComp.ceoId;
-          res.sponsorNameTh = `${founderComp.name}${founderNpc ? ' (โดย ' + founderNpc.name + ')' : ''}`;
+          if (founderNpc) {
+            res.sponsorNpcId = founderNpc.id;
+            res.founderId = founderNpc.id;
+          }
+          res.sponsorLabel = `กลุ่มทุน "${founderComp.name}"${founderNpc ? ` (ผู้ก่อตั้ง/ผู้บริหาร ${founderNpc.name})` : ''}`;
+          res.sponsorNameTh = res.sponsorLabel;
         }
       }
       return res;
@@ -42262,10 +42611,12 @@
     }
 
     if (t % 90 === 79) {
-      const tier12 = Object.values(world.cities).filter((c) => c && c.tier <= 2 && world.states[c.stateId] && !world.states[c.stateId].isExiled && c.regionalPolitics);
       let polShifts = 0;
-      for (let k = 0; k < Math.min(10, tier12.length) && polShifts < 2; k++) {
-        const c = tier12[rng.int(0, tier12.length - 1)];
+      for (let k = 0; k < Math.min(12, activeStates.length) && polShifts < 2; k++) {
+        const pickedSt = activeStates[rng.int(0, activeStates.length - 1)];
+        const stTier12 = Object.values(world.cities).filter((c) => c && c.stateId === pickedSt.id && c.tier <= 2 && !c.isOccupied && !c.isFrontline && c.regionalPolitics);
+        if (stTier12.length === 0) continue;
+        const c = stTier12[rng.int(0, stTier12.length - 1)];
         const rp = c.regionalPolitics?.regionalParliament;
         if (!rp) continue;
         let desired = 'INFRASTRUCTURE_BOOM';
@@ -42352,9 +42703,16 @@
     }
     if (world.aiSandbox === undefined) world.aiSandbox = true;
     world.autonomousSandbox = !!world.aiSandbox;
-    _origStepDayV271(world, rngInstance);
-    const rng = new SeededRNG(((world.seed || 2026) + (world.tick || 1) * 193877) >>> 0);
-    runAutonomousFullAgencyCycleV271(world, rng);
+    world._stepDayDepth = (world._stepDayDepth || 0) + 1;
+    world._inTick160 = true;
+    try {
+      _origStepDayV271(world, rngInstance);
+      const rng = new SeededRNG(((world.seed || 2026) + (world.tick || 1) * 193877) >>> 0);
+      runAutonomousFullAgencyCycleV271(world, rng);
+    } finally {
+      world._stepDayDepth = Math.max(0, (world._stepDayDepth || 1) - 1);
+      world._inTick160 = world._stepDayDepth > 0;
+    }
     return world;
   };
 
