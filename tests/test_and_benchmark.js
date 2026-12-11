@@ -38,8 +38,13 @@ console.log('\n[1] BASE WORLD, DOSSIERS, LOGISTICS & CARRIERS (legacy regression
   ok(res.ok && world.convoys.length > 0, 'อัดคลังเมืองเดียวแล้ว NPC ส่งขบวนลำเลียงกระจายเสบียง');
   for (let i = 0; i < 6; i++) Engine.stepDay(world);
   const ford = world.carriers['CSG_US_FORD'];
-  const sortie = Engine.launchCarrierSortie(world, ford, world.camps['CAMP_CN_EAST'], 'air_strike');
-  ok(sortie.ok, 'เรือบรรทุกเครื่องบินส่งฝูงบินโจมตีได้');
+  const cnEast = world.camps['CAMP_CN_EAST'];
+  const sortieOut = Engine.launchCarrierSortie(world, ford, cnEast, 'air_strike');
+  ok(!sortieOut.ok && sortieOut.enRoute, 'เรือบรรทุกเครื่องบินนอกระยะโจมตีต้องเคลื่อนทัพเข้าใกล้ก่อน');
+  ford.x = cnEast.x + 20;
+  ford.y = cnEast.y + 15;
+  const sortie = Engine.launchCarrierSortie(world, ford, cnEast, 'air_strike');
+  ok(sortie.ok, 'เรือบรรทุกเครื่องบินส่งฝูงบินโจมตีได้เมื่ออยู่ในระยะ');
 }
 
 // ---------------------------------------------------------------------------
