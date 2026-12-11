@@ -606,6 +606,72 @@
   const VERSION = '2.7.2';
   const BASELINE_VERSION = '1.17.16';
 
+  const finiteNum = (v, fb = 0) => (Number.isFinite(v) ? v : fb);
+
+  function normalizeBudgetAllocation(ba) {
+    if (!ba || typeof ba !== 'object') return ba;
+    const keys = ['military', 'infrastructure', 'education', 'logistics'];
+    let sum = 0;
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const v = clamp(finiteNum(ba[k], 0.25), 0.08, 0.50);
+      ba[k] = v;
+      sum += v;
+    }
+    if (sum > 0) {
+      let running = 0;
+      let maxKey = 'infrastructure';
+      let maxVal = -1;
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        ba[k] = +(ba[k] / sum).toFixed(4);
+        running += ba[k];
+        if (k !== 'military' && ba[k] > maxVal) {
+          maxVal = ba[k];
+          maxKey = k;
+        }
+      }
+      ba[maxKey] = +(ba[maxKey] + (1 - running)).toFixed(4);
+    }
+    return ba;
+  }
+
+  function normalizeReserveComposition(rc) {
+    if (!rc || typeof rc !== 'object') return rc;
+    const keys = Object.keys(rc);
+    let sum = 0;
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      rc[k] = Math.max(0, finiteNum(rc[k], 0));
+      sum += rc[k];
+    }
+    if (sum <= 0) {
+      rc.USD = 58; rc.EUR = 18; rc.CNY = 9; rc.Gold = 11; rc.BRICS_LOCAL = 4;
+      return rc;
+    }
+    let running = 0;
+    let maxKey = keys[0];
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      rc[k] = +(rc[k] * 100 / sum).toFixed(2);
+      running += rc[k];
+      if (rc[k] > (rc[maxKey] || 0)) maxKey = k;
+    }
+    rc[maxKey] = +(rc[maxKey] + (100 - running)).toFixed(2);
+    return rc;
+  }
+
+  function syncExchangeRateVsUSD(cb) {
+    if (!cb) return;
+    if (cb.currencyCode === 'USD') {
+      cb.exchangeRateVsUSD = 1.0;
+      return;
+    }
+    const baseRate = finiteNum(cb.baselineRateVsUSD, 1.0);
+    const idx = Math.max(15, finiteNum(cb.exchangeRateIndex, 100));
+    cb.exchangeRateVsUSD = +(baseRate * (100 / idx)).toFixed(4);
+  }
+
   // =========================================================================
   // 1. REGIONAL NAME POOLS (Rule 13: Contextual regional names, including Thai!)
   // =========================================================================
@@ -3051,8 +3117,9 @@
       }
       case 'DEVELOP_CITY_INFRA': {
         const city = chosen.city;
-        if (city && state.treasuryB >= 8) {
-          state.treasuryB -= 8;
+        const infraCost = rnd1(clamp((state.gdpB || 100) * 0.008, 1.5, 18));
+        if (city && state.treasuryB >= infraCost) {
+          state.treasuryB = rnd1(state.treasuryB - infraCost);
           city.infrastructure = Math.min(100, +(city.infrastructure + 0.8).toFixed(1));
           city.economy = Math.min(100, +(city.economy + 0.7).toFixed(1));
           city.projectProgress = ((city.projectProgress || 30) + 12) % 100;
@@ -3062,8 +3129,9 @@
         break;
       }
       case 'STABILIZE_GOVERNANCE': {
-        if (state.treasuryB >= 12) {
-          state.treasuryB -= 12;
+        const stabCost = rnd1(clamp((state.gdpB || 100) * 0.012, 2.0, 24));
+        if (state.treasuryB >= stabCost) {
+          state.treasuryB = rnd1(state.treasuryB - stabCost);
           state.stability = Math.min(98, +(state.stability + 1.2).toFixed(1));
           state.approval = Math.min(96, +(state.approval + 1.5).toFixed(1));
           npc.meritScore = Math.min(100, npc.meritScore + 2);
@@ -3483,8 +3551,8 @@
       const npc = npcList[i];
       if (!npc.alive || npc.retired) continue;
       if (npc.tier <= 1 && (i % 30) !== (world.tick % 30)) continue;
-      if (npc.tier === 2 && world.tick > 5 && (i % 5) !== tickMod) continue;
-      if (npc.tier === 3 && world.tick > 5 && (i % 3) !== (world.tick % 3)) continue;
+      if (npc.tier === 2 && (i % 5) !== tickMod) continue;
+      if (npc.tier === 3 && (i % 3) !== (world.tick % 3)) continue;
       if (world.tick >= npc.cooldownUntilTick) {
         evaluateNPCUnifiedMind(world, npc, rng);
       }
@@ -3492,8 +3560,34 @@
 
     if (world.tick % 30 === 0) {
       Object.values(world.states).forEach((st) => {
-        const taxIncomeB = +(st.gdpB * st.taxRate * 0.0045).toFixed(1);
-        st.treasuryB = +(st.treasuryB + taxIncomeB).toFixed(1);
+        if (!st || st.isExiled) return;
+        const gdp = Math.max(5, finiteNum(st.gdpB, 50));
+        const taxRate = clamp(finiteNum(st.taxRate, 0.22), 0.10, 0.45);
+        const monthlyTaxB = gdp * taxRate * 0.025;
+        const ba = st.budgetAllocation || { military: 0.25, infrastructure: 0.25, education: 0.25, logistics: 0.25 };
+        const activeWars = getWarsOf(world, st.id).length;
+        const warSpendMult = 1 + activeWars * 0.22;
+        const opExpB = gdp * (0.0042 + finiteNum(ba.military, 0.25) * 0.003 * warSpendMult + (finiteNum(ba.infrastructure, 0.25) + finiteNum(ba.education, 0.25) + finiteNum(ba.logistics, 0.25)) * 0.0014);
+        const debtSvcMoB = finiteNum(st.sovereignDebt?.annualDebtServiceB, 0) / 12;
+        const netFiscalB = monthlyTaxB - opExpB - debtSvcMoB;
+        const curTreas = finiteNum(st.treasuryB, 0);
+        if (curTreas + netFiscalB >= 0) {
+          st.treasuryB = rnd1(curTreas + netFiscalB);
+          if (st.treasuryB > gdp * 0.18 && st.sovereignDebt && finiteNum(st.sovereignDebt.totalDebtB, 0) > gdp * 0.25) {
+            const paydown = Math.min((st.treasuryB - gdp * 0.15) * 0.15, st.sovereignDebt.totalDebtB * 0.01);
+            if (paydown > 0.05) {
+              st.treasuryB = rnd1(st.treasuryB - paydown);
+              st.sovereignDebt.totalDebtB = rnd1(Math.max(0, st.sovereignDebt.totalDebtB - paydown));
+            }
+          }
+        } else {
+          const shortfall = -(curTreas + netFiscalB);
+          st.treasuryB = 0;
+          if (st.sovereignDebt) {
+            st.sovereignDebt.totalDebtB = rnd1(finiteNum(st.sovereignDebt.totalDebtB, 0) + shortfall);
+            st.sovereignDebt.bondYieldPct = +(clamp(finiteNum(st.sovereignDebt.bondYieldPct, 3.5) + clamp(shortfall / Math.max(10, gdp) * 1.8, 0.02, 0.35), 1.0, 48.0)).toFixed(2);
+          }
+        }
       });
       Object.values(world.camps).forEach((camp) => {
         camp.supplies.rations = Math.max(200, camp.supplies.rations - Math.round(camp.troops / 250));
@@ -5461,8 +5555,12 @@
   const STRATEGIC_CHOKEPOINTS = {
     CHK_MALACCA: { id: 'CHK_MALACCA', name: 'ช่องแคบมะละกา (Strait of Malacca)', controllerStateId: 'SG', cityId: 'CITY_SG_SIN', dailyTradeB: 18.5, status: 'Open', desc: 'เส้นทางเดินเรือหลักเชื่อมมหาสมุทรอินเดียและแปซิฟิก ผ่านสิงคโปร์-มาเลเซีย-อินโดนีเซีย-ไทย' },
     CHK_SUEZ: { id: 'CHK_SUEZ', name: 'คลองสุเอซ (Suez Canal)', controllerStateId: 'EG', cityId: 'CITY_EG_SUZ', dailyTradeB: 14.2, status: 'Open', desc: 'จุดยุทธศาสตร์เชื่อมทะเลเมดิเตอร์เรเนียนและทะเลแดง ควบคุมโดยอียิปต์' },
-    CHK_HORMUZ: { id: 'CHK_HORMUZ', name: 'ช่องแคบฮอร์มุซ (Strait of Hormuz)', controllerStateId: 'ME', cityId: 'CITY_ME_DB', dailyTradeB: 21.0, status: 'Open', desc: 'เส้นทางขนส่งน้ำมันดิบที่สำคัญที่สุดของโลกออกจากอ่าวเปอร์เซีย' },
-    CHK_BOSPHORUS: { id: 'CHK_BOSPHORUS', name: 'ช่องแคบบอสฟอรัส (Turkish Straits)', controllerStateId: 'TR', cityId: 'CITY_TR_IST', dailyTradeB: 8.4, status: 'Open', desc: 'จุดผ่านทางเดียวระหว่างทะเลดำและทะเลเมดิเตอร์เรเนียน ควบคุมโดยตุรกี' }
+    CHK_HORMUZ: { id: 'CHK_HORMUZ', name: 'ช่องแคบฮอร์มุซ (Strait of Hormuz)', controllerStateId: 'AE', cityId: 'CITY_ME_DB', dailyTradeB: 21.0, status: 'Open', desc: 'เส้นทางขนส่งน้ำมันดิบที่สำคัญที่สุดของโลกออกจากอ่าวเปอร์เซีย' },
+    CHK_BOSPHORUS: { id: 'CHK_BOSPHORUS', name: 'ช่องแคบบอสฟอรัส (Turkish Straits)', controllerStateId: 'TR', cityId: 'CITY_TR_IST', dailyTradeB: 8.4, status: 'Open', desc: 'จุดผ่านทางเดียวระหว่างทะเลดำและทะเลเมดิเตอร์เรเนียน ควบคุมโดยตุรกี' },
+    CHK_PANAMA: { id: 'CHK_PANAMA', name: 'คลองปานามา (Panama Canal)', controllerStateId: 'CO', cityId: 'CITY_CO_PTY', dailyTradeB: 11.5, status: 'Open', desc: 'เส้นทางเดินเรือเชื่อมมหาสมุทรแอตแลนติกและแปซิฟิก' },
+    CHK_BAB_EL_MANDEB: { id: 'CHK_BAB_EL_MANDEB', name: 'ช่องแคบบับเอลมันเดบ (Bab el-Mandeb)', controllerStateId: 'SA', cityId: 'CITY_ME_JED', dailyTradeB: 10.8, status: 'Open', desc: 'ปากทางทะเลแดงสู่มหาสมุทรอินเดีย' },
+    CHK_GIBRALTAR: { id: 'CHK_GIBRALTAR', name: 'ช่องแคบยิบรอลตาร์ (Strait of Gibraltar)', controllerStateId: 'ES', cityId: 'CITY_ES_MAD', dailyTradeB: 9.6, status: 'Open', desc: 'ปากทางทะเลเมดิเตอร์เรเนียนสู่มหาสมุทรแอตแลนติก' },
+    CHK_LUZON: { id: 'CHK_LUZON', name: 'ช่องแคบลูซอนและทะเลจีนใต้ (Luzon Strait)', controllerStateId: 'TW', cityId: 'CITY_TW_TPE', dailyTradeB: 15.4, status: 'Open', desc: 'เส้นทางขนส่งชิปและพลังงานหลักในเอเชียตะวันออก' }
   };
 
   function ensureWorldEntityGraph(world) {
@@ -5472,7 +5570,16 @@
     world._forceGraphSync = false;
     if (!world.chokepoints) {
       world.chokepoints = JSON.parse(JSON.stringify(STRATEGIC_CHOKEPOINTS));
+    } else {
+      Object.keys(STRATEGIC_CHOKEPOINTS).forEach((k) => {
+        if (!world.chokepoints[k]) world.chokepoints[k] = JSON.parse(JSON.stringify(STRATEGIC_CHOKEPOINTS[k]));
+      });
     }
+    Object.values(world.chokepoints).forEach((cp) => {
+      if (cp && cp.cityId && world.cities && world.cities[cp.cityId]) {
+        cp.controllerStateId = world.cities[cp.cityId].stateId;
+      }
+    });
     if (!world.armies) world.armies = {};
     if (!world.militaryUnits) world.militaryUnits = {};
 
@@ -8210,7 +8317,7 @@
     const st = generalNpc ? world.states[generalNpc.stateId] : null;
     if (!st) return { ok: false, reason: 'ไม่พบรัฐ' };
     if (world._inTick160) {
-      const crisis = st.stability < 25 || st.approval < 28 || ((st.budgetAllocation && st.budgetAllocation.military > 0.45) && st.approval < 40);
+      const crisis = st.stability < 25 || st.approval < 28 || ((st.budgetAllocation && st.budgetAllocation.military >= 0.40) && st.approval < 40);
       if (!crisis) return { ok: false, reason: 'รัฐยังไม่เข้าสู่วิกฤตการเมือง' };
     }
     const oldLeaderId = st.positions.HEAD_OF_STATE;
@@ -8236,7 +8343,7 @@
   function runCoupWatch(world, rng) {
     Object.values(world.states).forEach((st) => {
       if (st.isExiled || String(st.id).startsWith('ST_') && false) return;
-      const crisis = st.stability < 25 || st.approval < 28 || ((st.budgetAllocation && st.budgetAllocation.military > 0.45) && st.approval < 40);
+      const crisis = st.stability < 25 || st.approval < 28 || ((st.budgetAllocation && st.budgetAllocation.military >= 0.40) && st.approval < 40);
       if (!crisis) return;
       if (!rng.chance(0.12)) return;
       const cand = [st.positions.SUPREME_COMMANDER, st.positions.DEFENSE_MINISTER].map((id) => (id ? world.npcs[id] : null)).find((n) => n && n.alive && !n.retired);
@@ -8329,7 +8436,8 @@
 
   function techMultiplier(st) {
     if (!st || !st.techBranches) return 1;
-    const vals = Object.values(st.techBranches);
+    const vals = Object.values(st.techBranches).filter((v) => Number.isFinite(v));
+    if (vals.length === 0) return 1;
     const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
     const models = st.industrialProfile ? st.industrialProfile.domesticModelsCreated.length : 0;
     return clamp(0.88 + (avg - 50) / 50 * 0.18 + models * 0.02, 0.85, 1.35);
@@ -8354,17 +8462,20 @@
       if (st.isExiled) return;
       ensureStateWorldSystems(world, st);
       const edu = (st.educationIndex || 70) / 80;
-      st.industrialProfile.rndBudgetB = rnd1(Math.max(1.5, st.gdpB * 0.012 * (0.6 + (st.budgetAllocation.education || 0.2) * 2)));
-      st.researchPoints = Math.round(st.researchPoints + st.industrialProfile.rndBudgetB * 0.6 * edu + 1);
+      const gdp = Math.max(5, finiteNum(st.gdpB, 50));
+      st.industrialProfile.rndBudgetB = rnd1(Math.max(1.0, Math.sqrt(gdp) * 0.45 * (0.6 + (st.budgetAllocation?.education || 0.2) * 2)));
+      st.researchPoints = Math.min(999, Math.round(finiteNum(st.researchPoints, 0) + st.industrialProfile.rndBudgetB * 0.45 * edu + 1));
     });
   }
 
   function runAutonomousRnD(world, st, rng) {
     ensureStateWorldSystems(world, st);
+    const techVals = Object.values(st.techBranches || {}).filter((v) => Number.isFinite(v));
+    const avgTech = techVals.length > 0 ? techVals.reduce((a, b) => a + b, 0) / techVals.length : 60;
     const inWar = getWarsOf(world, st.id).length > 0;
     const hostile = Object.values(st.relations).some((r) => r.status === 'Hostile');
     const healthy = st.treasuryB > Math.max(60, st.gdpB * 0.05);
-    if ((inWar || hostile || healthy) && world.tick - st.industrialProfile.lastSurgeTick > 90) {
+    if ((inWar || hostile || healthy) && (st.researchPoints || 0) < 250 && avgTech < 95 && st.treasuryB >= 40 && world.tick - st.industrialProfile.lastSurgeTick > 90) {
       const amount = rnd1(Math.min(st.treasuryB * (inWar ? 0.06 : 0.03), st.gdpB * 0.01 + 5));
       if (amount >= 2) {
         let focus = null;
@@ -8524,11 +8635,12 @@
     if (rng.chance(0.15)) {
       const aggressor = Object.values(world.states).find((o) => o.id !== state.id && !o.isExiled && (o.occupiedCities || []).length >= 2 && relOf(world, state.id, o.id).score < 50 && !(o.sanctionedBy || []).includes(state.id));
       if (aggressor) {
-        aggressor.sanctionedBy.push(state.id);
-        aggressor.gdpB = rnd1(aggressor.gdpB * 0.998);
         if (typeof imposeTradeMeasureV230 === 'function') {
-          imposeTradeMeasureV230(world, state.id, aggressor.id, 2, 'WAR_AGGRESSION');
+          imposeTradeMeasureV230(world, state.id, aggressor.id, 3, 'WAR_AGGRESSION');
+        } else {
+          aggressor.sanctionedBy.push(state.id);
         }
+        aggressor.gdpB = rnd1(Math.max(5, aggressor.gdpB * 0.998));
         logEvent(world, 'DIPLOMACY', `⛔ ${shortNameTh(state)} ประกาศคว่ำบาตรเศรษฐกิจ ${shortNameTh(aggressor)} จากการยึดครองดินแดนผู้อื่น`, state.id);
         acted.push('sanction');
       }
@@ -8595,11 +8707,27 @@
     Object.values(world.states).forEach((st) => {
       if (st.isExiled) return;
       const infra = (st.budgetAllocation && st.budgetAllocation.infrastructure) || 0.28;
-      const war = getWarsOf(world, st.id).length > 0 ? 0.0014 : 0;
-      const g = 0.0016 * (st.stability / 80) * (0.7 + infra) - war - (st.sanctionedBy ? st.sanctionedBy.length * 0.0002 : 0);
+      const wars = getWarsOf(world, st.id);
+      const warCount = wars.length;
+      const infDrag = Math.max(0, (finiteNum(st.centralBank?.inflationPct, 2.5) - 4.5) * 0.00045);
+      const taxDrag = (finiteNum(st.taxRate, 0.22) - 0.22) * 0.012;
+      const scMod = (finiteNum(st.supplyChainHealthPct, 92) - 85) * 0.00018;
+      const adminDrag = Math.max(0, (finiteNum(st.adminBurden, 15) - 30) * 0.00008);
+      const techBoost = (techMultiplier(st) - 1) * 0.003;
+      const debtCrisisDrag = st.sovereignDebt?.inDebtCrisis ? 0.004 : 0;
+      const cityMod = finiteNum(st._cityEconomyDeltaMod, 0);
+      const g = clamp(
+        0.0020 * (st.stability / 80) * (0.7 + infra) + scMod + techBoost + cityMod
+        - (warCount * 0.0018) - infDrag - taxDrag - adminDrag - debtCrisisDrag
+        - (st.sanctionedBy ? st.sanctionedBy.length * 0.00025 : 0),
+        -0.025,
+        0.012
+      );
       st.gdpB = rnd1(Math.max(5, st.gdpB * (1 + g)));
-      // gentle stability healing so peaceful nations do not drift into collapse
-      if (getWarsOf(world, st.id).length === 0 && st.warExhaustion < 20) {
+      // gentle stability healing so peaceful healthy nations do not drift into collapse
+      const econPress = finiteNum(st.politicalPressures?.economicPressure, 25);
+      const infPct = finiteNum(st.centralBank?.inflationPct, 2.5);
+      if (warCount === 0 && st.warExhaustion < 20 && !st.sovereignDebt?.inDebtCrisis && econPress < 55 && infPct < 10) {
         st.stability = rnd1(Math.min(88, st.stability + (st.stability < 70 ? 0.6 : 0.1)));
         st.approval = rnd1(Math.min(85, st.approval + (st.approval < 65 ? 0.4 : 0.05)));
       }
@@ -10440,13 +10568,14 @@
       const occCities = myCities.filter((c) => c.isOccupied);
 
       // Anti-Snowball (Section 87): Admin burden, Logistics burden, Occupation cost
-      const excessCities = Math.max(0, myCities.length - 12);
-      st.adminBurden = rnd1(clamp(6 + excessCities * 1.35 + occCities.length * 4.5, 4, 75));
-      st.logisticsBurden = rnd1(clamp(8 + excessCities * 1.1 + getWarsOf(world, st.id).length * 12, 5, 80));
+      if (st.initialCityCount === undefined) st.initialCityCount = myCities.length;
+      const excessCities = Math.max(0, myCities.length - Math.max(8, st.initialCityCount || myCities.length));
+      st.adminBurden = rnd1(clamp(6 + excessCities * 1.5 + occCities.length * 4.5, 4, 75));
+      st.logisticsBurden = rnd1(clamp(8 + excessCities * 1.2 + getWarsOf(world, st.id).length * 12, 5, 80));
       st.occupationCostB = rnd1(occCities.reduce((acc, c) => acc + ((100 - (c.assimilation || 50)) * 0.035), 0));
 
       if (st.occupationCostB > 0) {
-        st.treasuryB = rnd1(Math.max(2, st.treasuryB - st.occupationCostB * 0.25));
+        st.treasuryB = rnd1(Math.max(0, st.treasuryB - st.occupationCostB * 0.25));
       }
 
       // Aggregate City Resource Production & Industrial Facilities (Section 25)
@@ -10475,16 +10604,23 @@
         }
       }
 
+      if (st.industrialSectors) {
+        const ind = st.industrialSectors;
+        if (chipFacCount > 0) ind.semiconductor = clamp(rnd1((ind.semiconductor || 50) + 0.2), 10, 99);
+        if (aeroFacCount > 0) ind.aerospace = clamp(rnd1((ind.aerospace || 50) + 0.15), 10, 99);
+        if (shipFacCount + portCount > 0) ind.shipbuilding = clamp(rnd1((ind.shipbuilding || 50) + 0.15), 10, 99);
+        if (tankFacCount > 0) ind.militaryIndustry = clamp(rnd1((ind.militaryIndustry || 50) + 0.15), 10, 99);
+      }
+
       // If resource/industrial cities are captured or blockaded, industrial output drops and state must import
-      const blockaded = st.strategicResources && st.strategicResources.blockadedBy;
-      const supplyChainHealth = clamp(
-        (ironSupply > 15 ? 1.0 : 0.78) *
-        (oilSupply > 15 || !blockaded ? 1.0 : 0.72) *
-        (1 - st.adminBurden * 0.003),
-        0.45,
-        1.15
-      );
-      st.supplyChainHealthPct = Math.round(supplyChainHealth * 100);
+      const blockaded = Boolean(st.strategicResources && st.strategicResources.blockadedBy);
+      const activeSancList = (world.tradeWarV230?.measures || []).filter((m) => m && m.targetId === st.id && m.status === 'ACTIVE');
+      const sanctionPain = activeSancList.reduce((acc, m) => acc + (m.level || 1) * 4, 0);
+      const blockadePenalty = blockaded ? 22 : 0;
+      const oilPenalty = oilSupply < 25 ? (25 - oilSupply) * 0.5 : 0;
+      const ironPenalty = ironSupply < 15 ? 8 : 0;
+      const sanctionPenalty = Math.min(25, sanctionPain * 0.3);
+      st.supplyChainHealthPct = clamp(Math.round(98 - blockadePenalty - oilPenalty - ironPenalty - sanctionPenalty - (st.adminBurden || 0) * 0.25), 15, 100);
 
       // Small-state high-efficiency bonus (Section 88)
       if (myCities.length > 0 && myCities.length <= 5 && st.educationIndex >= 85) {
@@ -10492,7 +10628,69 @@
       }
     });
 
-    // Company AI: R&D, Defense Contracts, Exports, Expansion & M&A (Sections 28 & 71)
+    // Global Chokepoint & Commodity Market Cycle (runs monthly on supply network cadence)
+    if (world.chokepoints) {
+      const gm = world.globalMarket || (world.globalMarket = { oilPriceIndex: 100, chipSupplyIndex: 100, foodPriceIndex: 100, gasPriceIndex: 100 });
+      if (gm.gasPriceIndex === undefined) gm.gasPriceIndex = 100;
+      let oilShock = 0;
+      let chipShock = 0;
+      let foodShock = 0;
+      Object.values(world.chokepoints).forEach((cp) => {
+        if (!cp) return;
+        const city = cp.cityId && world.cities ? world.cities[cp.cityId] : null;
+        if (city && city.stateId) cp.controllerStateId = city.stateId;
+        const ctrlSt = cp.controllerStateId ? world.states[cp.controllerStateId] : null;
+        const ctrlAtWar = ctrlSt ? getWarsOf(world, ctrlSt.id).length > 0 : false;
+        const ctrlBlockaded = Boolean(ctrlSt?.strategicResources?.blockadedBy);
+        const cityContested = Boolean(city && (city.isOccupied || city.isFrontline));
+        let hostileCarrierNear = false;
+        if (city && ctrlSt) {
+          hostileCarrierNear = Object.values(world.carriers || {}).some((csg) => {
+            if (!csg || csg.stateId === ctrlSt.id) return false;
+            const rel = relOf(world, csg.stateId, ctrlSt.id);
+            if (rel.status !== 'War') return false;
+            return Math.hypot((csg.x || 0) - (city.x || 0), (csg.y || 0) - (city.y || 0)) <= 160;
+          });
+        }
+        if (ctrlBlockaded || cityContested) {
+          cp.status = 'Closed';
+        } else if (ctrlAtWar || hostileCarrierNear) {
+          cp.status = 'Disrupted';
+        } else {
+          cp.status = 'Open';
+        }
+        const disruptionWeight = cp.status === 'Closed' ? 1.0 : cp.status === 'Disrupted' ? 0.45 : 0;
+        if (disruptionWeight > 0) {
+          const tradeScale = (cp.dailyTradeB || 10) * disruptionWeight;
+          if (cp.id === 'CHK_HORMUZ' || cp.id === 'CHK_BAB_EL_MANDEB' || cp.id === 'CHK_SUEZ') oilShock += tradeScale * 0.45;
+          if (cp.id === 'CHK_MALACCA' || cp.id === 'CHK_LUZON') { chipShock += tradeScale * 0.55; oilShock += tradeScale * 0.25; }
+          if (cp.id === 'CHK_BOSPHORUS' || cp.id === 'CHK_SUEZ' || cp.id === 'CHK_PANAMA') foodShock += tradeScale * 0.40;
+        }
+      });
+      gm.oilPriceIndex = clamp(Math.round(gm.oilPriceIndex * 0.88 + 12 + oilShock), 75, 175);
+      gm.chipSupplyIndex = clamp(Math.round(gm.chipSupplyIndex * 0.88 + 12 - chipShock), 45, 130);
+      gm.foodPriceIndex = clamp(Math.round(gm.foodPriceIndex * 0.88 + 12 + foodShock), 75, 165);
+      gm.gasPriceIndex = clamp(Math.round(gm.gasPriceIndex * 0.88 + 12 + oilShock * 0.85), 75, 170);
+
+      if (gm.oilPriceIndex > 112 || gm.foodPriceIndex > 112) {
+        const oilExcess = Math.max(0, gm.oilPriceIndex - 105) / 100;
+        const foodExcess = Math.max(0, gm.foodPriceIndex - 105) / 100;
+        Object.values(world.states).forEach((st) => {
+          if (!st || st.isExiled || !st.centralBank) return;
+          const oilRes = finiteNum(st.resources12?.oil ?? st.strategicResources?.oil, 45);
+          if (oilRes < 50 && oilExcess > 0) {
+            st.centralBank.inflationPct = +(clamp(finiteNum(st.centralBank.inflationPct, 2.5) + oilExcess * ((50 - oilRes) / 50) * 0.35, 0.2, 120)).toFixed(2);
+          } else if (oilRes >= 70 && oilExcess > 0) {
+            st.treasuryB = rnd1(finiteNum(st.treasuryB, 0) + Math.min(4.0, st.gdpB * oilExcess * 0.004));
+          }
+          if (foodExcess > 0 && finiteNum(st.resources12?.foodGrain, 55) < 50) {
+            st.centralBank.inflationPct = +(clamp(finiteNum(st.centralBank.inflationPct, 2.5) + foodExcess * 0.12, 0.2, 120)).toFixed(2);
+          }
+        });
+      }
+    }
+
+    // Company AI: R&D, Defense Contracts, Exports & Expansion (capitalB owned by V2.7.0 Entrepreneur Lifecycle)
     (world.companies || []).forEach((co) => {
       const st = world.states[co.stateId];
       if (!st || st.isExiled) return;
@@ -10517,17 +10715,22 @@
             targetNode.equipment[cat][co.specialty] = (targetNode.equipment[cat][co.specialty] || 0) + batch;
           }
         }
-        targetNode.supplies.spareParts = (targetNode.supplies.spareParts || 500) + 120;
+        const isIndustrial = ['Defense', 'Aerospace', 'Automotive', 'Heavy_Industry', 'Machinery', 'Steel', 'Shipbuilding', 'Manufacturing', 'defense', 'energy'].some((k) => String(co.sector || '').includes(k));
+        if (isIndustrial && targetNode.supplies) {
+          const addParts = Math.min(120, Math.max(10, Math.round((co.capitalB || 10) * 1.5)));
+          targetNode.supplies.spareParts = Math.min(5000, (targetNode.supplies.spareParts || 500) + addParts);
+        }
       }
 
-      // Corporate R&D & Capital Growth
-      const growth = (co.productivity / 100) * (st.supplyChainHealthPct || 95) / 100 * 0.6;
-      co.capitalB = rnd1(Math.max(5, co.capitalB + growth));
-      co.exportRevenueB = rnd1(co.capitalB * 0.14);
-      st.treasuryB = rnd1(st.treasuryB + co.exportRevenueB * 0.04);
+      // Export revenue discounted by sanctions/blockade (no $5B capitalB floor teleport!)
+      const activeSanc = (world.tradeWarV230?.measures || []).filter((m) => m && m.targetId === st.id && m.status === 'ACTIVE');
+      const sanctionWeight = activeSanc.reduce((acc, m) => acc + (m.level || 1), 0);
+      const exportMult = clamp(1 - sanctionWeight * 0.08 - (st.strategicResources?.blockadedBy ? 0.35 : 0), 0.15, 1.0);
+      co.exportRevenueB = rnd1(Math.max(0.02, (co.capitalB || 1) * 0.14 * exportMult));
+      st.treasuryB = rnd1(finiteNum(st.treasuryB, 0) + co.exportRevenueB * 0.025);
       if (rng.chance(0.18)) {
         co.rndLevel = clamp((co.rndLevel || 80) + 1, 50, 99);
-        st.researchPoints = (st.researchPoints || 0) + 2;
+        st.researchPoints = Math.min(999, (st.researchPoints || 0) + 2);
       }
     });
   }
@@ -10535,6 +10738,8 @@
   // 3. City AI Governance Cycle (Section 69: Major cities make decisions; secondary cities use abstraction)
   function runCityGovernanceCycle(world, rng) {
     const cities = Object.values(world.cities);
+    const econSumBySt = {};
+    const econCntBySt = {};
     for (let i = 0; i < cities.length; i++) {
       const c = cities[i];
       const st = world.states[c.stateId];
@@ -10542,7 +10747,7 @@
       if (c.tier <= 2) {
         // Tier 1 & Tier 2 City AI
         const gov = c.governorId ? world.npcs[c.governorId] : null;
-        const govSkill = gov ? ((gov.knowledge.administration + gov.knowledge.economics) / 200) : 0.7;
+        const govSkill = gov && gov.knowledge ? (((gov.knowledge.administration || 60) + (gov.knowledge.economics || 60)) / 200) : 0.7;
         c.projectProgress = (c.projectProgress || 40) + Math.round(6 * govSkill);
         if (c.projectProgress >= 100) {
           c.projectProgress = 15;
@@ -10553,7 +10758,6 @@
             c.economy = clamp(rnd1(c.economy + 1.1), 30, 99);
             c.activeProject = `ขยายเขตอุตสาหกรรมและนวัตกรรม (${c.archetype})`;
           }
-          c.economicOutput = +(Math.max(8, (c.popM || 1.5) * c.economy * 0.22)).toFixed(1);
         }
       } else {
         // Tier 3 & Tier 4 Regional Abstraction
@@ -10562,6 +10766,18 @@
           c.economy = clamp(rnd1(c.economy + 0.2), 30, 96);
         }
       }
+      if (!c.isOccupied && !c.isFrontline && (c.unrest || 20) < 35 && (c.safety || 75) > 65) {
+        c.popM = +((c.popM || 1) * 1.0002).toFixed(4);
+      }
+      c.economicOutput = +(Math.max(0.5, (c.popM || 1.5) * (c.economy || 60) * 0.22)).toFixed(1);
+      econSumBySt[st.id] = (econSumBySt[st.id] || 0) + (c.economy || 65);
+      econCntBySt[st.id] = (econCntBySt[st.id] || 0) + 1;
+    }
+    for (const sid in econSumBySt) {
+      const st = world.states[sid];
+      if (!st) continue;
+      const avgEcon = econSumBySt[sid] / Math.max(1, econCntBySt[sid]);
+      st._cityEconomyDeltaMod = clamp((avgEcon - 70) * 0.00004, -0.0015, 0.0015);
     }
   }
 
@@ -10605,7 +10821,8 @@
         // City <-> Base Factory/Port Supply Chain replenishment (Section 36 & 41)
         const linkedCity = cp.linkedCityId ? world.cities[cp.linkedCityId] : null;
         if (linkedCity && linkedCity.stateId === st.id && !linkedCity.isOccupied) {
-          const routeEff = ((linkedCity.rail || 3) * 0.1 + (linkedCity.roadConnectivity || 80) * 0.008) * (1 - (st.logisticsInterdictionPct || 0) / 100);
+          const logBudgetMult = clamp(0.75 + finiteNum(st.budgetAllocation?.logistics, 0.20) * 1.4, 0.80, 1.35);
+          const routeEff = ((linkedCity.rail || 3) * 0.1 + (linkedCity.roadConnectivity || 80) * 0.008) * (1 - (st.logisticsInterdictionPct || 0) / 100) * logBudgetMult;
           const addFuel = Math.round(45 * routeEff);
           const addAmmo = Math.round(40 * routeEff);
           cp.supplies.fuel = Math.min(cp.fuelStorage || 5000, (cp.supplies.fuel || 0) + addFuel);
@@ -10767,8 +10984,8 @@
     const liveStates = Object.values(world.states).filter((s) => !s.isExiled);
     if (liveStates.length === 0) return;
 
-    // A. Global Crisis Check (every 180 ticks, low probability, condition-driven)
-    if (world.tick % 180 === 0 && rng.chance(0.18)) {
+    // A. Global Crisis Check (every 180 ticks on t%45===25 schedule)
+    if ((world.tick - 25) % 180 === 0 && rng.chance(0.18)) {
       const activeWarsCount = (world.wars || []).filter((w) => w.status === 'War').length;
       const gm = world.globalMarket || (world.globalMarket = { oilPriceIndex: 100, chipSupplyIndex: 100, foodPriceIndex: 100 });
       if (activeWarsCount >= 2) {
@@ -11981,7 +12198,10 @@
       } else if ((st.budgetAllocation?.military || 0.28) < 0.26 && (npc.militaryInfluence || 50) > 65) {
         chosenAction = 'lobby_government';
         whyReason = `งบกลาโหมต่ำกว่าเกณฑ์ จึงใช้อิทธิพลกองทัพ (${npc.militaryInfluence}) กดดันรัฐบาลให้เพิ่มงบประมาณและความพร้อมรบ`;
-        if (st.budgetAllocation) st.budgetAllocation.military = +(Math.min(0.42, st.budgetAllocation.military + 0.02)).toFixed(2);
+        if (st.budgetAllocation) {
+          st.budgetAllocation.military = +(Math.min(0.42, st.budgetAllocation.military + 0.02)).toFixed(2);
+          normalizeBudgetAllocation(st.budgetAllocation);
+        }
       } else {
         chosenAction = 'train';
         whyReason = `จัดฝึกซ้อมรบยกระดับความพร้อมรบและประสบการณ์ของหน่วยทหารใต้บังคับบัญชา`;
@@ -13032,10 +13252,13 @@
     const liveStates = Object.values(world.states).filter((s) => !s.isExiled);
     liveStates.forEach((st) => {
       const myCitiesCount = (st.cities || []).length;
+      if (st.initialCityCount === undefined) st.initialCityCount = myCitiesCount;
+      const conqueredExcess = Math.max(0, myCitiesCount - Math.max(8, st.initialCityCount || myCitiesCount));
+      const occCount = (st.occupiedCities || []).length;
       const potTotal = getPowerCached(world, st.id);
 
-      // 1. Military / Territorial Dominance -> Neighboring states feel fear & form balancing coalition
-      if (myCitiesCount >= 18 || potTotal >= 24000) {
+      // 1. Military / Territorial Expansion Dominance -> Neighboring states feel fear & form balancing coalition
+      if (conqueredExcess >= 4 || (occCount >= 3 && potTotal >= 24000)) {
         const neighbors = liveStates.filter((o) => o.id !== st.id && (o.region === st.region || (o.rivalries || []).includes(st.id)));
         neighbors.forEach((nb) => {
           const rel = relOf(world, nb.id, st.id);
@@ -14333,7 +14556,8 @@
         let remForeign = rnd1(totalDebtB * 0.35);
         majorCreditors.filter((cid) => cid !== st.id && world.states[cid]).slice(0, 4).forEach((cid, idx) => {
           const share = idx === 0 ? 0.42 : idx === 1 ? 0.28 : idx === 2 ? 0.18 : 0.12;
-          foreignCreditors[cid] = rnd1(remForeign * share);
+          const maxCreditorCap = finiteNum(world.states[cid]?.centralBank?.fxReservesB, 100) * 0.18;
+          foreignCreditors[cid] = rnd1(Math.min(remForeign * share, maxCreditorCap));
         });
         st.sovereignDebt = {
           totalDebtB,
@@ -14353,8 +14577,17 @@
     if (!st || !st.sovereignDebt || !st.centralBank) return 'BBB';
     const d = st.sovereignDebt;
     const cb = st.centralBank;
-    const score = (st.stability || 70) * 0.4 + (cb.currencyStability || 75) * 0.35 + Math.min(40, (cb.fxReservesB || 50) / 10) - Math.max(0, (d.debtToGdpPct - 75) * 0.35) - (cb.inflationPct || 2) * 0.8;
-    d.creditRating = score >= 82 ? 'AAA' : score >= 74 ? 'AA' : score >= 66 ? 'A' : score >= 56 ? 'BBB' : score >= 46 ? 'BB' : score >= 35 ? 'B' : score >= 22 ? 'CCC' : 'SD';
+    const rcBonus = ['USD', 'EUR', 'JPY', 'GBP', 'CHF'].includes(cb.currencyCode) ? 26 : 0;
+    const fxRatioScore = Math.min(18, (finiteNum(cb.fxReservesB, 0) / Math.max(10, finiteNum(st.gdpB, 50))) * 60);
+    const debtSlope = rcBonus > 0 ? 0.20 : 0.28;
+    const score = finiteNum(st.stability, 70) * 0.38
+      + finiteNum(cb.currencyStability, 75) * 0.32
+      + fxRatioScore
+      + rcBonus
+      - Math.max(0, (finiteNum(d.debtToGdpPct, 55) - 65) * debtSlope)
+      - Math.max(0, finiteNum(d.bondYieldPct, 3.5) - 4) * 1.8
+      - finiteNum(cb.inflationPct, 2) * 1.1;
+    d.creditRating = score >= 80 ? 'AAA' : score >= 70 ? 'AA' : score >= 60 ? 'A' : score >= 49 ? 'BBB' : score >= 38 ? 'BB' : score >= 28 ? 'B' : score >= 16 ? 'CCC' : 'SD';
     return d.creditRating;
   }
 
@@ -14362,6 +14595,7 @@
     ensureGlobalFinanceAndCurrencyV210(world);
     const st = world.states[stateId];
     if (!st || !st.centralBank || !st.sovereignDebt) return { ok: false, reason: 'ไม่พบรัฐหรือธนาคารกลาง' };
+    if (st.isExiled) return { ok: false, reason: 'รัฐบาลพลัดถิ่นไม่สามารถดำเนินนโยบายการเงินได้' };
     const cb = st.centralBank;
     const debt = st.sovereignDebt;
     const gov = cb.governorId && world.npcs[cb.governorId] ? world.npcs[cb.governorId] : null;
@@ -14369,70 +14603,108 @@
     let msg = '';
 
     if (actionType === 'hike_rate') {
-      const step = value || 0.50;
-      cb.interestRatePct = +(clamp(cb.interestRatePct + step, 0.25, 65.0)).toFixed(2);
-      cb.inflationPct = +(clamp(cb.inflationPct - step * 0.85, 0.2, 120.0)).toFixed(1);
-      cb.exchangeRateIndex = +(clamp(cb.exchangeRateIndex + step * 3.2, 20, 220)).toFixed(1);
-      cb.currencyStability = clamp(cb.currencyStability + 4, 10, 99);
+      const reqStep = value || 0.50;
+      const oldRate = finiteNum(cb.interestRatePct, 3.5);
+      cb.interestRatePct = +(clamp(oldRate + reqStep, 0.25, 65.0)).toFixed(2);
+      const actualStep = Math.max(0, cb.interestRatePct - oldRate);
+      if (actualStep < 0.05) return { ok: false, reason: 'อัตราดอกเบี้ยแตะเพดานสูงสุดแล้ว' };
+      cb.inflationPct = +(clamp(cb.inflationPct - actualStep * 0.85, 0.2, 120.0)).toFixed(1);
+      cb.exchangeRateIndex = +(clamp(cb.exchangeRateIndex + actualStep * 3.2, 20, 220)).toFixed(1);
+      cb.currencyStability = clamp(cb.currencyStability + Math.round(4 * (actualStep / 0.5)), 10, 99);
       cb.monetaryStance = 'HAWKISH_TIGHTENING';
-      debt.bondYieldPct = +(clamp(debt.bondYieldPct + step * 0.65, 1.0, 45.0)).toFixed(2);
-      st.gdpB = rnd1(Math.max(50, st.gdpB * 0.996));
-      msg = `🏦📈 [ขึ้นอัตราดอกเบี้ยนโยบาย] ${cb.bankName} โดย ${govName} มีมติขึ้นดอกเบี้ย +${step.toFixed(2)}% สู่ระดับ ${cb.interestRatePct}% เพื่อสกัดเงินเฟ้อ (${cb.inflationPct}%) และหนุนค่าเงิน ${cb.currencyCode} แข็งค่าขึ้น (ดัชนี ${cb.exchangeRateIndex})`;
+      debt.bondYieldPct = +(clamp(debt.bondYieldPct + actualStep * 0.65, 1.0, 45.0)).toFixed(2);
+      st.gdpB = rnd1(Math.max(1, st.gdpB * (1 - 0.004 * (actualStep / 0.5))));
+      msg = `🏦📈 [ขึ้นอัตราดอกเบี้ยนโยบาย] ${cb.bankName} โดย ${govName} มีมติขึ้นดอกเบี้ย +${actualStep.toFixed(2)}% สู่ระดับ ${cb.interestRatePct}% เพื่อสกัดเงินเฟ้อ (${cb.inflationPct}%) และหนุนค่าเงิน ${cb.currencyCode} แข็งค่าขึ้น (ดัชนี ${cb.exchangeRateIndex})`;
     } else if (actionType === 'cut_rate') {
-      const step = value || 0.50;
-      cb.interestRatePct = +(clamp(cb.interestRatePct - step, 0.0, 65.0)).toFixed(2);
-      cb.inflationPct = +(clamp(cb.inflationPct + step * 0.65, 0.5, 120.0)).toFixed(1);
-      cb.exchangeRateIndex = +(clamp(cb.exchangeRateIndex - step * 2.4, 20, 220)).toFixed(1);
+      const reqStep = value || 0.50;
+      const oldRate = finiteNum(cb.interestRatePct, 3.5);
+      cb.interestRatePct = +(clamp(oldRate - reqStep, 0.0, 65.0)).toFixed(2);
+      const actualStep = Math.max(0, oldRate - cb.interestRatePct);
+      if (actualStep < 0.05) return { ok: false, reason: 'อัตราดอกเบี้ยแตะขีดจำกัดล่าง (Zero Lower Bound) แล้ว' };
+      cb.inflationPct = +(clamp(cb.inflationPct + actualStep * 0.65, 0.5, 120.0)).toFixed(1);
+      cb.exchangeRateIndex = +(clamp(cb.exchangeRateIndex - actualStep * 2.4, 20, 220)).toFixed(1);
       cb.monetaryStance = 'DOVISH_STIMULUS';
-      debt.bondYieldPct = +(clamp(debt.bondYieldPct - step * 0.55, 0.8, 45.0)).toFixed(2);
-      st.gdpB = rnd1(st.gdpB * 1.008);
-      st.approval = clamp((st.approval || 70) + 2, 10, 99);
-      msg = `🏦📉 [ลดอัตราดอกเบี้ยกู้เศรษฐกิจ] ${cb.bankName} ลดดอกเบี้ยนโยบายลง -${step.toFixed(2)}% เหลือ ${cb.interestRatePct}% กระตุ้นการลงทุนและ GDP ของ ${shortNameTh(st)} สู่ $${st.gdpB}B`;
+      debt.bondYieldPct = +(clamp(debt.bondYieldPct - actualStep * 0.55, 0.8, 45.0)).toFixed(2);
+      st.gdpB = rnd1(st.gdpB * (1 + 0.008 * (actualStep / 0.5)));
+      st.approval = clamp((st.approval || 70) + Math.round(2 * (actualStep / 0.5)), 10, 99);
+      msg = `🏦📉 [ลดอัตราดอกเบี้ยกู้เศรษฐกิจ] ${cb.bankName} ลดดอกเบี้ยนโยบายลง -${actualStep.toFixed(2)}% เหลือ ${cb.interestRatePct}% กระตุ้นการลงทุนและ GDP ของ ${shortNameTh(st)} สู่ $${st.gdpB}B`;
     } else if (actionType === 'defend_currency') {
       const spendB = Math.min(cb.fxReservesB * 0.15, value || 25);
-      if (cb.fxReservesB < 8) return { ok: false, reason: 'ทุนสำรองระหว่างประเทศ (FX Reserves) ไม่เพียงพอ' };
+      if (cb.fxReservesB < 8 || spendB <= 0.5) return { ok: false, reason: 'ทุนสำรองระหว่างประเทศ (FX Reserves) ไม่เพียงพอ' };
       cb.fxReservesB = rnd1(cb.fxReservesB - spendB);
-      cb.exchangeRateIndex = +(clamp(cb.exchangeRateIndex + 6.5, 25, 220)).toFixed(1);
-      cb.currencyStability = clamp(cb.currencyStability + 9, 10, 99);
+      const scale = clamp(spendB / Math.max(10, st.gdpB * 0.04), 0.25, 1.35);
+      cb.exchangeRateIndex = +(clamp(cb.exchangeRateIndex + 6.5 * scale, 25, 220)).toFixed(1);
+      cb.currencyStability = clamp(cb.currencyStability + Math.round(9 * scale), 10, 99);
       cb.underSpeculativeAttackBy = [];
       cb.monetaryStance = 'CURRENCY_DEFENSE';
       msg = `🛡️💱 [แทรกแซงพยุงค่าเงิน] ${cb.bankName} เทขายทุนสำรอง $${spendB.toFixed(1)}B เข้าซื้อพยุงค่าเงิน ${cb.currencyCode} สกัดกั้นการเก็งกำไรและดันเสถียรภาพค่าเงินสู่ ${cb.currencyStability}%`;
     } else if (actionType === 'devalue_currency') {
-      cb.exchangeRateIndex = +(clamp(cb.exchangeRateIndex - 8.0, 25, 220)).toFixed(1);
-      cb.inflationPct = +(clamp(cb.inflationPct + 1.4, 0.5, 120.0)).toFixed(1);
-      st.gdpB = rnd1(st.gdpB * 1.012);
-      st.treasuryB = rnd1(st.treasuryB + Math.max(8, st.gdpB * 0.008));
+      if (cb.exchangeRateIndex <= 30) return { ok: false, reason: 'ค่าเงินอ่อนค่าถึงขีดจำกัดแล้ว ไม่สามารถลดค่าเงินเพิ่มได้' };
+      const oldIdx = cb.exchangeRateIndex;
+      cb.exchangeRateIndex = +(clamp(oldIdx - 8.0, 25, 220)).toFixed(1);
+      const deltaScale = clamp((oldIdx - cb.exchangeRateIndex) / 8.0, 0, 1);
+      cb.inflationPct = +(clamp(cb.inflationPct + 1.4 * deltaScale, 0.5, 120.0)).toFixed(1);
+      const infPenalty = cb.inflationPct > 15 ? 0.2 : 1.0;
+      st.gdpB = rnd1(st.gdpB * (1 + 0.012 * deltaScale * infPenalty));
+      st.treasuryB = rnd1(finiteNum(st.treasuryB, 0) + Math.min(st.gdpB * 0.004, Math.max(1, st.gdpB * 0.004 * deltaScale * infPenalty)));
       msg = `💱🚢 [ลดค่าเงินเชิงรุกเพื่อการส่งออก] ${shortNameTh(st)} ปรับลดค่าเงิน ${cb.currencyCode} (ดัชนี ${cb.exchangeRateIndex}) เพื่อเพิ่มขีดความสามารถการส่งออก ดันรายได้เข้าคลังและ GDP สู่ $${st.gdpB}B`;
     } else if (actionType === 'impose_capital_controls') {
       cb.monetaryStance = 'CAPITAL_CONTROLS';
       cb.currencyStability = clamp(cb.currencyStability + 12, 15, 99);
       cb.underSpeculativeAttackBy = [];
-      st.gdpB = rnd1(st.gdpB * 0.993);
+      debt.bondYieldPct = +(clamp(debt.bondYieldPct + 0.35, 1.0, 48.0)).toFixed(2);
+      cb.inflationPct = +(clamp(cb.inflationPct + 0.4, 0.2, 120.0)).toFixed(1);
+      st.gdpB = rnd1(Math.max(1, st.gdpB * 0.996));
       msg = `🔒🏦 [ควบคุมเงินทุนเคลื่อนย้าย] ${cb.bankName} ประกาศมาตรการ Capital Controls สกัดเงินทุนไหลออกและยุติการโจมตีค่าเงิน ${cb.currencyCode}`;
     } else if (actionType === 'shift_reserves_to_gold_brics') {
-      const shift = 8;
-      cb.reserveComposition.USD = Math.max(10, (cb.reserveComposition.USD || 50) - shift);
-      cb.reserveComposition.Gold = Math.min(45, (cb.reserveComposition.Gold || 15) + Math.round(shift * 0.5));
-      cb.reserveComposition.BRICS_LOCAL = Math.min(40, (cb.reserveComposition.BRICS_LOCAL || 5) + Math.round(shift * 0.5));
-      cb.goldTonnes = Math.round((cb.goldTonnes || 100) * 1.08);
-      if (world.globalFinancialSystem) {
+      const goldBuyB = Math.min(cb.fxReservesB * 0.04, 15);
+      if (goldBuyB >= 0.5) {
+        cb.fxReservesB = rnd1(Math.max(0, cb.fxReservesB - goldBuyB));
+        cb.goldTonnes = Math.round((cb.goldTonnes || 100) + goldBuyB * 11.5);
+      }
+      const rc = cb.reserveComposition || (cb.reserveComposition = { USD: 50, EUR: 18, CNY: 10, Gold: 15, BRICS_LOCAL: 7 });
+      const availShift = Math.min(8, Math.max(0, (rc.USD || 0) - 8) + Math.max(0, (rc.EUR || 0) - 5));
+      if (availShift > 0) {
+        const usdTake = Math.min(availShift * 0.75, Math.max(0, (rc.USD || 0) - 8));
+        const eurTake = Math.min(availShift - usdTake, Math.max(0, (rc.EUR || 0) - 5));
+        rc.USD = Math.max(5, (rc.USD || 0) - usdTake);
+        rc.EUR = Math.max(3, (rc.EUR || 0) - eurTake);
+        rc.Gold = (rc.Gold || 15) + (usdTake + eurTake) * 0.5;
+        rc.BRICS_LOCAL = (rc.BRICS_LOCAL || 5) + (usdTake + eurTake) * 0.5;
+        normalizeReserveComposition(rc);
+      }
+      if (world.globalFinancialSystem && world.globalFinancialSystem.reserveCurrencyShares) {
         world.globalFinancialSystem.reserveCurrencyShares.USD = +(Math.max(35, world.globalFinancialSystem.reserveCurrencyShares.USD - 0.35)).toFixed(2);
         world.globalFinancialSystem.reserveCurrencyShares.Gold = +(world.globalFinancialSystem.reserveCurrencyShares.Gold + 0.18).toFixed(2);
         world.globalFinancialSystem.reserveCurrencyShares.BRICS_LOCAL = +(world.globalFinancialSystem.reserveCurrencyShares.BRICS_LOCAL + 0.17).toFixed(2);
+        normalizeReserveComposition(world.globalFinancialSystem.reserveCurrencyShares);
       }
       msg = `🪙🌍 [ลดการพึ่งพาดอลลาร์ & สะสมทองคำ] ${cb.bankName} ปรับพอร์ตทุนสำรอง ลดสัดส่วน USD เหลือ ${cb.reserveComposition.USD}% และเพิ่มทองคำสำรองเป็น ${cb.goldTonnes} ตัน พร้อมชำระค่าการค้าด้วยสกุลเงินท้องถิ่น`;
     } else if (actionType === 'issue_sovereign_bonds') {
+      if (debt.creditRating === 'SD' || finiteNum(debt.bondYieldPct, 3.5) >= 25) {
+        return { ok: false, reason: 'ตลาดพันธบัตรปิดรับซื้อ (อันดับเครดิต SD หรือ Bond Yield สูงเกิน 25%)' };
+      }
       const issueB = value || Math.max(20, Math.round(st.gdpB * 0.04));
-      st.treasuryB = rnd1(st.treasuryB + issueB);
-      debt.totalDebtB = rnd1(debt.totalDebtB + issueB);
-      debt.debtToGdpPct = +((debt.totalDebtB / Math.max(50, st.gdpB)) * 100).toFixed(1);
+      st.treasuryB = rnd1(finiteNum(st.treasuryB, 0) + issueB);
+      debt.totalDebtB = rnd1(finiteNum(debt.totalDebtB, 0) + issueB);
+      debt.debtToGdpPct = +((debt.totalDebtB / Math.max(5, st.gdpB)) * 100).toFixed(1);
       debt.bondYieldPct = +(clamp(debt.bondYieldPct + 0.35, 1.0, 45.0)).toFixed(2);
       msg = `📜💰 [ออกพันธบัตรรัฐบาลระดมทุน] กระทรวงการคลังและ ${cb.bankName} ออกพันธบัตรชุดใหม่วงเงิน $${issueB}B เติมงบคงคลังสู่ $${st.treasuryB}B (หนี้สาธารณะ ${debt.debtToGdpPct}% ของ GDP)`;
     }
 
-    cb.exchangeRateVsUSD = +(cb.baselineRateVsUSD * (100 / Math.max(20, cb.exchangeRateIndex))).toFixed(2);
-    debt.annualDebtServiceB = rnd1(debt.totalDebtB * (debt.bondYieldPct / 100) * 0.45);
+    syncExchangeRateVsUSD(cb);
+    debt.annualDebtServiceB = rnd1(debt.totalDebtB * (clamp(debt.bondYieldPct, 1, 28) / 100) * 0.45);
     recomputeCreditRatingV210(st);
+
+    // Sync Eurozone EUR monetary rate & exchange index across EUR members
+    if (cb.currencyCode === 'EUR' && (actionType === 'hike_rate' || actionType === 'cut_rate' || actionType === 'defend_currency' || actionType === 'devalue_currency')) {
+      Object.values(world.states).forEach((euSt) => {
+        if (!euSt || euSt.isExiled || euSt.id === st.id || !euSt.centralBank || euSt.centralBank.currencyCode !== 'EUR') return;
+        euSt.centralBank.interestRatePct = cb.interestRatePct;
+        euSt.centralBank.exchangeRateIndex = cb.exchangeRateIndex;
+        syncExchangeRateVsUSD(euSt.centralBank);
+      });
+    }
 
     world.globalFinancialSystem.financialTransactionsLog.unshift({
       tick: world.tick,
@@ -14455,6 +14727,7 @@
     const A = world.states[actorStateId];
     const B = world.states[targetStateId];
     if (!A || !B || actorStateId === targetStateId) return { ok: false, reason: 'กรุณาเลือกรัฐผู้ปฏิบัติการและรัฐเป้าหมายที่ต่างกัน' };
+    if (A.isExiled || B.isExiled) return { ok: false, reason: 'ไม่สามารถดำเนินปฏิบัติการทางการเงินกับรัฐพลัดถิ่นได้' };
     const cbA = A.centralBank;
     const cbB = B.centralBank;
     const debtB = B.sovereignDebt;
@@ -14475,61 +14748,74 @@
       cbB.exchangeRateIndex = +(clamp(cbB.exchangeRateIndex - impact, 22, 220)).toFixed(1);
       cbB.currencyStability = clamp(cbB.currencyStability - Math.round(impact * 1.1), 10, 99);
       cbB.inflationPct = +(clamp(cbB.inflationPct + impact * 0.35, 0.5, 140.0)).toFixed(1);
-      cbB.fxReservesB = rnd1(Math.max(5, cbB.fxReservesB - costB * 1.35));
+      cbB.fxReservesB = rnd1(Math.max(0, cbB.fxReservesB - costB * 1.35));
       if (!cbB.underSpeculativeAttackBy.includes(actorStateId)) cbB.underSpeculativeAttackBy.push(actorStateId);
       B.economicPressure = clamp(rnd1((B.economicPressure || 25) + 9), 5, 99);
       B.stability = clamp((B.stability || 75) - 3, 10, 99);
       if (rel) { rel.score = clamp(rel.score - 12, 0, 100); rev.score = rel.score; syncDiplomaticTierV200(rel); syncDiplomaticTierV200(rev); }
       msg = `⚡📉 [สงครามโจมตีค่าเงิน Speculative Currency Attack] ${shortNameTh(A)} ทุ่มสภาพคล่องโจมตีค่าเงิน ${cbB.currencyCode} ของ ${shortNameTh(B)}! ส่งผลให้ดัชนีค่าเงินร่วงลง -${impact}% เหลือ ${cbB.exchangeRateIndex} เงินเฟ้อพุ่งเป็น ${cbB.inflationPct}% และทุนสำรองลดลงเหลือ $${cbB.fxReservesB}B!`;
     } else if (opType === 'dump_bonds') {
-      const heldB = (debtB.foreignCreditors && debtB.foreignCreditors[actorStateId]) || Math.min(35, Math.round(debtB.totalDebtB * 0.06));
+      const heldB = (debtB.foreignCreditors && debtB.foreignCreditors[actorStateId]) || 0;
+      if (heldB < 2) return { ok: false, reason: 'ไม่ได้ถือครองพันธบัตรเป้าหมายเพียงพอสำหรับการเทขาย' };
       if (debtB.foreignCreditors) debtB.foreignCreditors[actorStateId] = 0;
-      cbA.fxReservesB = rnd1(cbA.fxReservesB + heldB * 0.85);
+      cbA.fxReservesB = rnd1(Math.max(0, cbA.fxReservesB - heldB * 0.15));
       debtB.bondYieldPct = +(clamp(debtB.bondYieldPct + 1.85, 1.5, 48.0)).toFixed(2);
-      debtB.annualDebtServiceB = rnd1(debtB.totalDebtB * (debtB.bondYieldPct / 100) * 0.45);
+      debtB.annualDebtServiceB = rnd1(debtB.totalDebtB * (clamp(debtB.bondYieldPct, 1, 28) / 100) * 0.45);
       cbB.currencyStability = clamp(cbB.currencyStability - 8, 10, 99);
-      B.treasuryB = rnd1(Math.max(5, B.treasuryB - Math.min(20, debtB.annualDebtServiceB * 0.25)));
-      if (debtB.debtToGdpPct >= 90 || debtB.bondYieldPct >= 9.0) debtB.inDebtCrisis = true;
+      B.treasuryB = rnd1(Math.max(0, finiteNum(B.treasuryB, 0) - Math.min(20, debtB.annualDebtServiceB * 0.25)));
+      if (debtB.debtToGdpPct >= 115 || debtB.bondYieldPct >= 10.5) debtB.inDebtCrisis = true;
       if (rel) { rel.score = clamp(rel.score - 14, 0, 100); rev.score = rel.score; syncDiplomaticTierV200(rel); syncDiplomaticTierV200(rev); }
       msg = `💣📜 [เทขายพันธบัตรรัฐบาล Sovereign Bond Dumping] ${shortNameTh(A)} เทขายพันธบัตรรัฐบาลของ ${shortNameTh(B)} มูลค่า $${heldB.toFixed(1)}B ในตลาดการเงินโลก! ดอกเบี้ยพันธบัตร (Bond Yield) ของ ${B.shortName} พุ่งขึ้นเป็น ${debtB.bondYieldPct}% เพิ่มภาระดอกเบี้ยจ่ายเป็น $${debtB.annualDebtServiceB}B/ปี!`;
     } else if (opType === 'freeze_fx_reserves') {
+      if (cbB.fxReservesB <= 0.5) return { ok: false, reason: 'ทุนสำรองต่างประเทศของเป้าหมายเหลือน้อยเกินกว่าจะอายัด' };
       const usdShare = (cbB.reserveComposition?.USD || 40) + (cbB.reserveComposition?.EUR || 15);
       const frozenB = rnd1(Math.min(cbB.fxReservesB * 0.45, cbB.fxReservesB * (usdShare / 150)));
-      cbB.fxReservesB = rnd1(Math.max(4, cbB.fxReservesB - frozenB));
+      cbB.fxReservesB = rnd1(Math.max(0, cbB.fxReservesB - frozenB));
       if (!cbB.fxFrozenBy.includes(actorStateId)) cbB.fxFrozenBy.push(actorStateId);
       cbB.currencyStability = clamp(cbB.currencyStability - 12, 8, 99);
       cbB.exchangeRateIndex = +(clamp(cbB.exchangeRateIndex - 9.5, 20, 220)).toFixed(1);
-      cbB.reserveComposition.Gold = Math.min(50, (cbB.reserveComposition.Gold || 15) + 12);
-      cbB.reserveComposition.BRICS_LOCAL = Math.min(45, (cbB.reserveComposition.BRICS_LOCAL || 8) + 12);
-      cbB.reserveComposition.USD = Math.max(5, (cbB.reserveComposition.USD || 45) - 24);
+      const rcB = cbB.reserveComposition || (cbB.reserveComposition = { USD: 45, EUR: 18, CNY: 10, Gold: 15, BRICS_LOCAL: 12 });
+      const usdTake = Math.min(18, Math.max(0, (rcB.USD || 0) - 5));
+      const eurTake = Math.min(6, Math.max(0, (rcB.EUR || 0) - 3));
+      rcB.USD = Math.max(5, (rcB.USD || 0) - usdTake);
+      rcB.EUR = Math.max(3, (rcB.EUR || 0) - eurTake);
+      const shiftTotal = usdTake + eurTake;
+      rcB.Gold = (rcB.Gold || 15) + shiftTotal * 0.5;
+      rcB.BRICS_LOCAL = (rcB.BRICS_LOCAL || 8) + shiftTotal * 0.5;
+      normalizeReserveComposition(rcB);
       if (rel) { rel.score = clamp(rel.score - 22, 0, 100); rev.score = rel.score; syncDiplomaticTierV200(rel); syncDiplomaticTierV200(rev); }
       msg = `❄️🏦 [อายัดทุนสำรองและตัดระบบชำระเงิน] ${shortNameTh(A)} อายัดทรัพย์สินและทุนสำรองในต่างประเทศของ ${shortNameTh(B)} มูลค่า $${frozenB}B! ส่งผลให้ ${B.shortName} เร่งโอนระบบชำระเงินไปใช้ทองคำและสกุลเงินทางเลือกทันที`;
     } else if (opType === 'currency_swap_support') {
-      const swapB = opts.swapB || 30;
+      if (cbA.fxReservesB < 10) return { ok: false, reason: 'ทุนสำรองของรัฐผู้สนับสนุนไม่เพียงพอสำหรับเปิด Swap Line' };
+      const swapB = Math.min(rnd1(cbA.fxReservesB * 0.08), opts.swapB || 30);
+      cbA.fxReservesB = rnd1(Math.max(0, cbA.fxReservesB - swapB));
       cbB.fxReservesB = rnd1(cbB.fxReservesB + swapB);
       cbB.currencyStability = clamp(cbB.currencyStability + 10, 15, 99);
       cbB.exchangeRateIndex = +(clamp(cbB.exchangeRateIndex + 4.5, 25, 220)).toFixed(1);
       cbB.underSpeculativeAttackBy = [];
       if (!cbA.swapLinesWith.includes(targetStateId)) cbA.swapLinesWith.push(targetStateId);
       if (!cbB.swapLinesWith.includes(actorStateId)) cbB.swapLinesWith.push(actorStateId);
+      if (!debtB.foreignCreditors) debtB.foreignCreditors = {};
+      debtB.foreignCreditors[actorStateId] = rnd1((debtB.foreignCreditors[actorStateId] || 0) + swapB);
       if (rel) { rel.score = clamp(rel.score + 10, 0, 100); rev.score = rel.score; rel.tradeDependency = clamp((rel.tradeDependency || 25) + 8, 0, 100); syncDiplomaticTierV200(rel); syncDiplomaticTierV200(rev); }
       msg = `🤝💱 [เปิดวงเงินแลกเปลี่ยนค่าเงิน Currency Swap Line] ธนาคารกลาง ${shortNameTh(A)} เปิดวงเงิน Currency Swap มูลค่า $${swapB}B หนุนทุนสำรองของ ${shortNameTh(B)} เสริมเสถียรภาพค่าเงิน ${cbB.currencyCode} สู่ ${cbB.currencyStability}%`;
     } else if (opType === 'debt_bailout_package') {
-      const bailoutB = opts.bailoutB || 45;
-      if (A.treasuryB >= 20) A.treasuryB = rnd1(A.treasuryB - 20);
-      B.treasuryB = rnd1(B.treasuryB + bailoutB * 0.6);
-      debtB.totalDebtB = rnd1(Math.max(20, debtB.totalDebtB - bailoutB * 0.4));
-      debtB.debtToGdpPct = +((debtB.totalDebtB / Math.max(50, B.gdpB)) * 100).toFixed(1);
+      if (finiteNum(A.treasuryB, 0) < 10) return { ok: false, reason: 'งบคงคลังของรัฐผู้กอบกู้ไม่เพียงพอ ($10B+)' };
+      const lenderCost = Math.min(opts.bailoutB || 20, rnd1(A.treasuryB * 0.25));
+      A.treasuryB = rnd1(Math.max(0, A.treasuryB - lenderCost));
+      B.treasuryB = rnd1(finiteNum(B.treasuryB, 0) + lenderCost * 0.5);
+      debtB.totalDebtB = rnd1(Math.max(0, debtB.totalDebtB - lenderCost * 0.75));
+      debtB.debtToGdpPct = +((debtB.totalDebtB / Math.max(5, B.gdpB)) * 100).toFixed(1);
       debtB.bondYieldPct = +(clamp(debtB.bondYieldPct - 2.2, 1.5, 35.0)).toFixed(2);
-      debtB.inDebtCrisis = false;
-      debtB.foreignCreditors[actorStateId] = rnd1((debtB.foreignCreditors[actorStateId] || 0) + bailoutB * 0.5);
-      debtB.bailoutPackage = { lenderId: actorStateId, amountB: bailoutB, year: world.year, condition: 'ปฏิรูปการคลังและเปิดทางสัมปทานยุทธศาสตร์' };
+      debtB.inDebtCrisis = debtB.debtToGdpPct >= 120 || debtB.bondYieldPct >= 10.0;
+      debtB.foreignCreditors[actorStateId] = rnd1((debtB.foreignCreditors[actorStateId] || 0) + lenderCost);
+      debtB.bailoutPackage = { lenderId: actorStateId, amountB: lenderCost, year: world.year, condition: 'ปฏิรูปการคลังและเปิดทางสัมปทานยุทธศาสตร์' };
       B.approval = clamp((B.approval || 70) - 4, 15, 99);
       if (rel) { rel.score = clamp(rel.score + 12, 0, 100); rev.score = rel.score; rel.economicDependency = clamp((rel.economicDependency || 30) + 15, 0, 100); syncDiplomaticTierV200(rel); syncDiplomaticTierV200(rev); }
-      msg = `🏦🛟 [แพ็กเกจเงินกู้กอบกู้วิกฤตหนี้สาธารณะ] ${shortNameTh(A)} อนุมัติวงเงินช่วยเหลือและปรับโครงสร้างหนี้ $${bailoutB}B แก่ ${shortNameTh(B)} ลดหนี้ต่อ GDP เหลือ ${debtB.debtToGdpPct}% แลกกับเงื่อนไขรัดเข็มขัดและสัมปทานยุทธศาสตร์`;
+      msg = `🏦🛟 [แพ็กเกจเงินกู้กอบกู้วิกฤตหนี้สาธารณะ] ${shortNameTh(A)} อนุมัติวงเงินช่วยเหลือและปรับโครงสร้างหนี้ $${lenderCost}B แก่ ${shortNameTh(B)} ลดหนี้ต่อ GDP เหลือ ${debtB.debtToGdpPct}% แลกกับเงื่อนไขรัดเข็มขัดและสัมปทานยุทธศาสตร์`;
     }
 
-    cbB.exchangeRateVsUSD = +(cbB.baselineRateVsUSD * (100 / Math.max(20, cbB.exchangeRateIndex))).toFixed(2);
+    syncExchangeRateVsUSD(cbB);
     recomputeCreditRatingV210(B);
 
     world.globalFinancialSystem.financialTransactionsLog.unshift({
@@ -14564,10 +14850,55 @@
         cb.inflationPct = +(clamp(cb.inflationPct + 0.3, 0.5, 140)).toFixed(1);
         debt.totalDebtB = rnd1(debt.totalDebtB + Math.max(4, st.gdpB * 0.004));
       } else if (cb.interestRatePct > cb.inflationPct + 1.0) {
+        cb.inflationPct = +(clamp(cb.inflationPct - 0.25, 0.8, 140)).toFixed(1);
+      } else if ((st.supplyChainHealthPct ?? 90) >= 85 && cb.inflationPct > 6.0) {
         cb.inflationPct = +(clamp(cb.inflationPct - 0.15, 0.8, 140)).toFixed(1);
       }
-      debt.debtToGdpPct = +((debt.totalDebtB / Math.max(50, st.gdpB)) * 100).toFixed(1);
-      debt.annualDebtServiceB = rnd1(debt.totalDebtB * (debt.bondYieldPct / 100) * 0.45);
+      // Inflation -> FX pass-through
+      const infDiff = finiteNum(cb.inflationPct, 2.5) - 2.5;
+      if (infDiff > 1.5 && cb.currencyCode !== 'USD') {
+        cb.exchangeRateIndex = +(clamp(cb.exchangeRateIndex * (1 - Math.min(0.06, infDiff * 0.0025)), 15, 160)).toFixed(1);
+        syncExchangeRateVsUSD(cb);
+      }
+      debt.debtToGdpPct = +((debt.totalDebtB / Math.max(5, st.gdpB)) * 100).toFixed(1);
+      debt.annualDebtServiceB = rnd1(debt.totalDebtB * (clamp(debt.bondYieldPct, 1, 28) / 100) * 0.45);
+      // Unified inDebtCrisis evaluation with reserve-currency cushion & hysteresis
+      const reserveCushion = ['USD', 'EUR', 'JPY', 'GBP', 'CHF'].includes(cb.currencyCode) ? 45 : 0;
+      if (!debt.inDebtCrisis) {
+        if (debt.bondYieldPct >= 10.5 || (debt.debtToGdpPct >= (115 + reserveCushion) && debt.bondYieldPct >= 6.5) || debt.creditRating === 'SD') {
+          debt.inDebtCrisis = true;
+        }
+      } else if (debt.bondYieldPct < 8.5 && debt.debtToGdpPct < (105 + reserveCushion) && debt.creditRating !== 'SD') {
+        debt.inDebtCrisis = false;
+        debt._crisisMonths = 0;
+      }
+      if (debt.inDebtCrisis) {
+        st.stability = clamp(rnd1((st.stability || 65) - 0.4), 5, 99);
+        st.approval = clamp(rnd1((st.approval || 65) - 0.5), 5, 99);
+        if (st.politicalPressures) st.politicalPressures.economicPressure = clamp(rnd1((st.politicalPressures.economicPressure || 30) + 1.2), 5, 99);
+        if (debt.bondYieldPct >= 18 && finiteNum(st.treasuryB, 0) <= 0.5 && finiteNum(cb.fxReservesB, 0) < debt.annualDebtServiceB * 0.25) {
+          debt._crisisMonths = (debt._crisisMonths || 0) + 1;
+          if (debt._crisisMonths >= 6 && (!debt._lastDefaultTick || (world.tick - debt._lastDefaultTick) >= 720)) {
+            debt._lastDefaultTick = world.tick;
+            debt._crisisMonths = 0;
+            debt.totalDebtB = rnd1(debt.totalDebtB * 0.65);
+            debt.creditRating = 'SD';
+            st.stability = clamp(rnd1(st.stability - 8), 5, 99);
+            cb.exchangeRateIndex = +(clamp(cb.exchangeRateIndex * 0.82, 15, 160)).toFixed(1);
+            syncExchangeRateVsUSD(cb);
+            for (const cid in (debt.foreignCreditors || {})) {
+              const heldB = finiteNum(debt.foreignCreditors[cid], 0);
+              const cred = world.states[cid];
+              if (cred && !cred.isExiled && heldB > 0) {
+                if (cred.centralBank) cred.centralBank.fxReservesB = rnd1(Math.max(0, finiteNum(cred.centralBank.fxReservesB, 0) - heldB * 0.35));
+                if (cred.sovereignDebt) cred.sovereignDebt.bondYieldPct = +(clamp(cred.sovereignDebt.bondYieldPct + clamp(heldB / Math.max(20, cred.gdpB) * 4, 0.05, 1.2), 1, 48)).toFixed(2);
+                debt.foreignCreditors[cid] = rnd1(heldB * 0.65);
+              }
+            }
+            addChronicle(world, 'ECONOMIC', `💥🏦 [ผิดนัดชำระหนี้สาธารณะ — Sovereign Default] ${st.name} เข้าสู่ภาวะปรับโครงสร้างหนี้ฉุกเฉิน ส่งผลกระทบต่อเจ้าหนี้พันธบัตรระหว่างประเทศ!`, st.id);
+          }
+        }
+      }
       recomputeCreditRatingV210(st);
       infSum += cb.inflationPct;
       rateSum += cb.interestRatePct;
@@ -14579,14 +14910,47 @@
     }
 
     if (world.aiSandbox !== false && states.length > 0) {
-      const highInfStates = states.filter((s) => s.centralBank && s.centralBank.inflationPct > 7.5 && s.centralBank.interestRatePct < s.centralBank.inflationPct);
-      if (highInfStates.length > 0 && r.chance(0.45)) {
-        const st = r.pick(highInfStates);
-        setCentralBankPolicyV210(world, st.id, 'hike_rate', 0.50);
-      } else if (world.wars.length > 0 && r.chance(0.4)) {
-        const w = r.pick(world.wars);
-        if (world.states[w.attackerId] && world.states[w.defenderId]) {
-          executeCurrencyWarfareOpV210(world, w.attackerId, w.defenderId, r.chance(0.5) ? 'speculative_attack' : 'dump_bonds');
+      // Per-state Taylor-rule CB AI (no 1-state/month bottleneck!)
+      let cbLogs = 0;
+      for (let i = 0; i < states.length; i++) {
+        const s = states[i];
+        const cb = s.centralBank;
+        if (!cb) continue;
+        if (cb._lastAiPolicyTick && (world.tick - cb._lastAiPolicyTick) < 30) continue;
+        const inf = finiteNum(cb.inflationPct, 2.5);
+        const rate = finiteNum(cb.interestRatePct, 3.5);
+        if (inf > Math.max(4.5, rate + 1.0) && rate < 55) {
+          cb._lastAiPolicyTick = world.tick;
+          const step = clamp(+(((inf - rate) * 0.25).toFixed(2)), 0.25, 2.5);
+          if (cbLogs < 4) {
+            setCentralBankPolicyV210(world, s.id, 'hike_rate', step);
+            cbLogs++;
+          } else {
+            cb.interestRatePct = +(clamp(rate + step, 0.25, 65.0)).toFixed(2);
+            cb.inflationPct = +(clamp(inf - step * 0.85, 0.2, 120.0)).toFixed(1);
+            cb.exchangeRateIndex = +(clamp(cb.exchangeRateIndex + step * 3.2, 20, 220)).toFixed(1);
+            syncExchangeRateVsUSD(cb);
+          }
+        } else if (inf < 2.2 && rate > inf + 2.5 && getWarsOf(world, s.id).length === 0) {
+          cb._lastAiPolicyTick = world.tick;
+          const step = clamp(+(((rate - inf - 1.5) * 0.20).toFixed(2)), 0.25, 0.75);
+          if (cbLogs < 4) {
+            setCentralBankPolicyV210(world, s.id, 'cut_rate', step);
+            cbLogs++;
+          } else {
+            cb.interestRatePct = +(clamp(rate - step, 0.0, 65.0)).toFixed(2);
+            cb.inflationPct = +(clamp(inf + step * 0.65, 0.5, 120.0)).toFixed(1);
+          }
+        }
+      }
+      if (world.wars.length > 0 && r.chance(0.4)) {
+        const activeW = world.wars.filter((w) => w && w.status === 'War');
+        if (activeW.length > 0) {
+          const w = r.pick(activeW);
+          if (world.states[w.attackerId] && world.states[w.defenderId]) {
+            const [actor, target] = r.chance(0.5) ? [w.attackerId, w.defenderId] : [w.defenderId, w.attackerId];
+            executeCurrencyWarfareOpV210(world, actor, target, 'speculative_attack');
+          }
         }
       }
     }
@@ -19177,9 +19541,13 @@
     if (!st || !st.sovereignDebt) return baseRating;
     // If state has active trade-war bond yield penalty or pre-sanction rating ceiling, never allow rating to improve while measure is active
     if ((st._tradeWarBondYieldAddedV230 || 0) > 0 || st._preSanctionRatingV230) {
-      const ceilRating = st._preSanctionRatingV230 || baseRating;
+      const normRating = (r) => {
+        const s = String(r || 'BBB').replace(/[+-]/g, '');
+        return CREDIT_RATINGS_ORDER_V230.includes(s) ? s : 'BBB';
+      };
+      const ceilRating = normRating(st._preSanctionRatingV230 || baseRating);
       const ceilIdx = CREDIT_RATINGS_ORDER_V230.indexOf(ceilRating);
-      let curIdx = CREDIT_RATINGS_ORDER_V230.indexOf(baseRating);
+      let curIdx = CREDIT_RATINGS_ORDER_V230.indexOf(normRating(baseRating));
       if ((st._tradeWarBondYieldAddedV230 || 0) >= 0.35 && curIdx < CREDIT_RATINGS_ORDER_V230.length - 1) {
         curIdx = Math.min(CREDIT_RATINGS_ORDER_V230.length - 1, curIdx + Math.floor((st._tradeWarBondYieldAddedV230 || 0) / 0.35));
       }
@@ -19421,12 +19789,18 @@
     }
 
     if (world.tradeWarV230.measures.length >= 120) {
-      // Drop oldest active measure to history if cap 120 reached
-      const oldest = world.tradeWarV230.measures.pop();
-      if (oldest) {
+      // Cleanly lift oldest active measure so sanctionedBy & fxFrozenBy are updated
+      const oldest = world.tradeWarV230.measures[world.tradeWarV230.measures.length - 1];
+      if (oldest && typeof liftMeasuresBetweenV230 === 'function') {
+        liftMeasuresBetweenV230(world, oldest.imposerId, oldest.targetId, 'LIFT');
+      } else if (oldest) {
+        world.tradeWarV230.measures.pop();
         oldest.status = 'LIFTED';
         world.tradeWarV230.history.unshift(oldest);
         if (world.tradeWarV230.history.length > 200) world.tradeWarV230.history.length = 200;
+      }
+      if (world.tradeWarV230.measures.length >= 120) {
+        world.tradeWarV230.measures.length = 119;
       }
     }
 
@@ -19522,7 +19896,7 @@
         // Link 2: Release frozen FX reserves (centralBank.fxFrozenBy) when measure is LIFTED
         if (tgt.centralBank && Array.isArray(tgt.centralBank.fxFrozenBy) && tgt.centralBank.fxFrozenBy.includes(imp.id)) {
           tgt.centralBank.fxFrozenBy = tgt.centralBank.fxFrozenBy.filter((id) => id !== imp.id);
-          tgt.centralBank.fxReservesB = rnd1((tgt.centralBank.fxReservesB || 20) + 15);
+          tgt.centralBank.fxReservesB = rnd1(finiteNum(tgt.centralBank.fxReservesB, 0) + 15);
           tgt.centralBank.currencyStability = clamp((tgt.centralBank.currencyStability || 60) + 6, 10, 99);
           addChronicle(
             world,
@@ -19569,8 +19943,9 @@
       const m = measures[i];
       if (!m || m.status !== 'ACTIVE') continue;
       const tgt = world.states[m.targetId];
-      if (tgt && m.level >= 3 && !tgt.sanctionedBy.includes(m.imposerId)) {
-        tgt.sanctionedBy.push(m.imposerId);
+      if (tgt && m.level >= 3) {
+        if (!Array.isArray(tgt.sanctionedBy)) tgt.sanctionedBy = [];
+        if (!tgt.sanctionedBy.includes(m.imposerId)) tgt.sanctionedBy.push(m.imposerId);
       }
     }
   }
@@ -19602,13 +19977,18 @@
         const allowedDmgPct = Math.min(monthlyDmgPct, 12 - (m.cumulativeDamagePct || 0));
         if (allowedDmgPct > 0) {
           m.cumulativeDamagePct = +((m.cumulativeDamagePct || 0) + allowedDmgPct).toFixed(4);
-          const gdpDrop = Math.max(0.1, tgt.gdpB * (allowedDmgPct / 100));
+          const gdpDrop = +(tgt.gdpB * (allowedDmgPct / 100)).toFixed(3);
           tgt.gdpB = +(Math.max(5, tgt.gdpB - gdpDrop)).toFixed(2);
         }
       }
-      m.cumulativeCostPct = +((m.cumulativeCostPct || 0) + monthlyCostPct).toFixed(4);
-      const impCostDrop = imp.gdpB * (monthlyCostPct / 100);
-      imp.gdpB = +(Math.max(5, imp.gdpB - impCostDrop)).toFixed(2);
+      if ((m.cumulativeCostPct || 0) < 6.0) {
+        const allowedCostPct = Math.min(monthlyCostPct, 6.0 - (m.cumulativeCostPct || 0));
+        if (allowedCostPct > 0) {
+          m.cumulativeCostPct = +((m.cumulativeCostPct || 0) + allowedCostPct).toFixed(4);
+          const impCostDrop = imp.gdpB * (allowedCostPct / 100);
+          imp.gdpB = +(Math.max(5, imp.gdpB - impCostDrop)).toFixed(2);
+        }
+      }
 
       // Central bank, sovereign debt & stability impacts on target (Link 1)
       if (!tgt._preSanctionRatingV230 && tgt.sovereignDebt) {
@@ -19623,6 +20003,11 @@
         }
         tgt.centralBank.currencyStability = clamp(rnd1((tgt.centralBank.currencyStability ?? 75) - lvl * 0.8), 10, 99);
         tgt.centralBank.exchangeRateIndex = +(Math.max(15, (tgt.centralBank.exchangeRateIndex || 100) * (1 - lvl * 0.005))).toFixed(2);
+        syncExchangeRateVsUSD(tgt.centralBank);
+        if (lvl >= 4 && finiteNum(tgt.centralBank.fxReservesB, 0) > 0) {
+          const fxDrain = rnd1(Math.min(tgt.centralBank.fxReservesB * 0.015, 2.5));
+          tgt.centralBank.fxReservesB = rnd1(Math.max(0, tgt.centralBank.fxReservesB - fxDrain));
+        }
       }
       if (tgt.sovereignDebt) {
         const yieldAddedSoFar = tgt._tradeWarBondYieldAddedV230 || 0;
@@ -19631,7 +20016,7 @@
           tgt.sovereignDebt.bondYieldPct = +(clamp((tgt.sovereignDebt.bondYieldPct || 3.5) + yieldAdd, 1.0, 48.0)).toFixed(2);
           tgt._tradeWarBondYieldAddedV230 = +(yieldAddedSoFar + yieldAdd).toFixed(2);
         }
-        tgt.sovereignDebt.debtToGdpPct = +(((tgt.sovereignDebt.totalDebtB || 100) / Math.max(50, tgt.gdpB)) * 100).toFixed(1);
+        tgt.sovereignDebt.debtToGdpPct = +(((tgt.sovereignDebt.totalDebtB || 100) / Math.max(5, tgt.gdpB)) * 100).toFixed(1);
         const prevRating = tgt._initialRatingBeforeTwV230 || tgt._preSanctionRatingV230 || 'A';
         if (!tgt._initialRatingBeforeTwV230) tgt._initialRatingBeforeTwV230 = prevRating;
         const newRating = recomputeCreditRatingV210(tgt);
@@ -19657,15 +20042,21 @@
           setCentralBankPolicyV210(world, tgt.id, 'defend_currency');
         }
       }
-      // Link 3: Imposer pain through existing finance model (cumulativeCostPct > 3 -> inflationPct += 0.05/month)
+      // Link 3: Imposer fiscal cost without 200% double-counting (treasury first, shortfall -> debt)
       if (imp.sovereignDebt) {
         const impFiscalCostB = +(Math.max(0.05, imp.gdpB * (monthlyCostPct / 100) * 0.2)).toFixed(2);
-        imp.treasuryB = rnd1(Math.max(0, (imp.treasuryB || 50) - impFiscalCostB));
-        imp.sovereignDebt.totalDebtB = rnd1((imp.sovereignDebt.totalDebtB || 100) + impFiscalCostB);
-        imp.sovereignDebt.debtToGdpPct = +((imp.sovereignDebt.totalDebtB / Math.max(50, imp.gdpB)) * 100).toFixed(1);
+        const prevTreas = finiteNum(imp.treasuryB, 0);
+        imp.treasuryB = rnd1(Math.max(0, prevTreas - impFiscalCostB));
+        const shortfall = Math.max(0, impFiscalCostB - prevTreas);
+        if (shortfall > 0) {
+          imp.sovereignDebt.totalDebtB = rnd1((imp.sovereignDebt.totalDebtB || 100) + shortfall);
+        }
+        imp.sovereignDebt.debtToGdpPct = +((imp.sovereignDebt.totalDebtB / Math.max(5, imp.gdpB)) * 100).toFixed(1);
       }
-      if ((m.cumulativeCostPct || 0) > 3 && imp.centralBank) {
-        imp.centralBank.inflationPct = +(clamp((imp.centralBank.inflationPct || 2.5) + 0.05, 0.2, 120)).toFixed(2);
+      if ((m.cumulativeCostPct || 0) > 3 && imp.centralBank && (imp._tradeWarImpInfAddedV230 || 0) < 3.0) {
+        const infBump = Math.min(0.05, 3.0 - (imp._tradeWarImpInfAddedV230 || 0));
+        imp.centralBank.inflationPct = +(clamp((imp.centralBank.inflationPct || 2.5) + infBump, 0.2, 120)).toFixed(2);
+        imp._tradeWarImpInfAddedV230 = +((imp._tradeWarImpInfAddedV230 || 0) + infBump).toFixed(2);
       }
       tgt.stability = clamp(rnd1((tgt.stability ?? 70) - lvl * 0.15), 5, 99);
 
@@ -19700,17 +20091,22 @@
         }
       }
 
-      // Evasion hubs: 25% chance neutral state with exposure >= 0.2 to both becomes transshipment hub (max 3)
+      // Evasion hubs: 25% chance neutral state (not enemy/sanctioner) becomes transshipment hub (max 3)
       if (!m.evasionHubs) m.evasionHubs = [];
       if (m.evasionHubs.length < 3 && rng.chance(0.25)) {
-        const candidates = Object.values(world.states).filter((s) =>
-          s && !s.isExiled && s.id !== imp.id && s.id !== tgt.id &&
-          !m.alliesJoined.includes(s.id) && !m.evasionHubs.includes(s.id) &&
-          (getTradeExposureV230(world, s, imp) >= 0.12 || getTradeExposureV230(world, s, tgt) >= 0.12)
-        );
+        const candidates = Object.values(world.states).filter((s) => {
+          if (!s || s.isExiled || s.id === imp.id || s.id === tgt.id) return false;
+          if (m.alliesJoined.includes(s.id) || m.evasionHubs.includes(s.id)) return false;
+          if ((tgt.sanctionedBy || []).includes(s.id)) return false;
+          const relTgt = s.relations?.[tgt.id];
+          if (relTgt && (relTgt.status === 'War' || relTgt.status === 'Hostile' || (relTgt.score ?? 50) < 42)) return false;
+          return getTradeExposureV230(world, s, imp) >= 0.12 || getTradeExposureV230(world, s, tgt) >= 0.12;
+        });
         const hubSt = rng.pick(candidates);
         if (hubSt) {
           m.evasionHubs.push(hubSt.id);
+          const transitRev = rnd1(clamp(tgt.gdpB * 0.0005, 0.05, 1.5));
+          hubSt.treasuryB = rnd1(finiteNum(hubSt.treasuryB, 0) + transitRev);
           // Link 4: When a member trades with the target (evasion hub), its alliance cohesion falls -4
           (world.alliances || []).forEach((al) => {
             if (al && Array.isArray(al.members) && al.members.includes(hubSt.id)) {
@@ -19723,8 +20119,8 @@
         }
       }
 
-      // 10% chance imposer discovers evasion hub -> creates level-1 SECONDARY measure against hub and chronicle story
-      if (m.evasionHubs.length > 0 && rng.chance(0.10)) {
+      // 4% chance imposer discovers evasion hub -> creates level-1 SECONDARY measure against hub and chronicle story
+      if (m.evasionHubs.length > 0 && rng.chance(0.04)) {
         const discoveredHubId = rng.pick(m.evasionHubs);
         const hubSt = world.states[discoveredHubId];
         if (hubSt) {
@@ -19745,9 +20141,13 @@
         }
       }
 
-      // Escalation / de-escalation every 90 ticks of age
+      // Escalation / de-escalation / sunset every 90 ticks of age
       const ageTicks = world.tick - (m.lastReviewTick || m.startTick || 0);
-      if (ageTicks >= 90) {
+      const totalAge = world.tick - (m.startTick || 0);
+      const atWarPair = relOf(world, imp.id, tgt.id).status === 'War';
+      if (totalAge >= 540 && m.level <= 2 && !atWarPair) {
+        liftMeasuresBetweenV230(world, imp.id, tgt.id, 'LIFT');
+      } else if (ageTicks >= 90) {
         m.lastReviewTick = world.tick;
         const relScore = imp.relations?.[tgt.id]?.score ?? 40;
         if ((m.cumulativeCostPct > 3 || relScore > 45) && rng.chance(0.30)) {
@@ -19775,11 +20175,12 @@
       }
     });
 
-    // Monthly AI trigger: states with non-empty rivalries array have 2% chance to start level-1 RIVALRY tariff war
+    // Monthly AI trigger: states with non-empty rivalries array have 1.2% * _tradeMeasureMultV260 chance to start level-1 RIVALRY tariff war
     if (world.aiSandbox !== false) {
       Object.values(world.states).forEach((st) => {
         if (!st || st.isExiled || !Array.isArray(st.rivalries) || st.rivalries.length === 0) return;
-        if (rng.chance(0.02)) {
+        const twProb = clamp(0.012 * (st._tradeMeasureMultV260 || 1.0), 0.004, 0.05);
+        if (rng.chance(twProb)) {
           const validRivals = st.rivalries.map((rId) => world.states[rId]).filter((r) => r && !r.isExiled);
           if (validRivals.length > 0) {
             validRivals.sort((a, b) => (st.relations?.[a.id]?.score ?? 50) - (st.relations?.[b.id]?.score ?? 50));
@@ -20345,9 +20746,11 @@
           .slice(0, 3);
         let totalAidB = 0;
         donors.forEach((d) => {
-          const aid = +(Math.max(0.2, Math.min((d.treasuryB || 50) * 0.001, 2.5))).toFixed(2);
-          d.treasuryB = rnd1(Math.max(5, d.treasuryB - aid));
-          host.treasuryB = rnd1(host.treasuryB + aid);
+          const dTreas = finiteNum(d.treasuryB, 0);
+          const aid = +(Math.min(dTreas, Math.max(0.2, Math.min(dTreas * 0.001, 2.5)))).toFixed(2);
+          if (aid <= 0) return;
+          d.treasuryB = rnd1(Math.max(0, dTreas - aid));
+          host.treasuryB = rnd1(finiteNum(host.treasuryB, 0) + aid);
           totalAidB += aid;
           if (d.relations?.[host.id]) d.relations[host.id].score = clamp(rnd1(d.relations[host.id].score + 2), 0, 100);
           if (host.relations?.[d.id]) host.relations[d.id].score = clamp(rnd1(host.relations[d.id].score + 2), 0, 100);
@@ -20404,7 +20807,7 @@
           st.treasuryB = 0;
           if (st.sovereignDebt) {
             st.sovereignDebt.totalDebtB = +((st.sovereignDebt.totalDebtB || 100) + Math.max(0.1, shortfall)).toFixed(2);
-            st.sovereignDebt.debtToGdpPct = +((st.sovereignDebt.totalDebtB / Math.max(50, st.gdpB)) * 100).toFixed(1);
+            st.sovereignDebt.debtToGdpPct = +((st.sovereignDebt.totalDebtB / Math.max(5, st.gdpB)) * 100).toFixed(1);
             st.sovereignDebt.bondYieldPct = +(clamp((st.sovereignDebt.bondYieldPct || 3.5) + 0.05, 1.0, 48.0)).toFixed(2);
             if (st.sovereignDebt.debtToGdpPct >= 95 || st.sovereignDebt.bondYieldPct >= 9.0) {
               st.sovereignDebt.inDebtCrisis = true;
@@ -21216,10 +21619,21 @@
     bill.noVotes = noVotes;
 
     // Apply real systemic effects based on bill.lawId
+    const fiscalUnit = (pct) => rnd1(clamp((st.gdpB || 100) * pct, 0.5, 35));
+    const debitTreasury = (amt) => {
+      const cur = finiteNum(st.treasuryB, 0);
+      if (cur >= amt) {
+        st.treasuryB = rnd1(cur - amt);
+      } else {
+        const short = amt - cur;
+        st.treasuryB = 0;
+        if (st.sovereignDebt) st.sovereignDebt.totalDebtB = rnd1(finiteNum(st.sovereignDebt.totalDebtB, 0) + short);
+      }
+    };
     switch (bill.lawId) {
       case 'LAW_WEALTH_TAX_WELFARE':
         st.taxRate = +(clamp((st.taxRate || 0.20) + 0.02, 0.10, 0.45)).toFixed(2);
-        st.treasuryB = rnd1((st.treasuryB || 50) + Math.max(8, st.gdpB * 0.018));
+        st.treasuryB = rnd1(finiteNum(st.treasuryB, 0) + fiscalUnit(0.018));
         st.approval = clamp(rnd1((st.approval || 70) + 6), 5, 99);
         st.stability = clamp(rnd1((st.stability || 70) + 3), 5, 99);
         if (st.politicalPressures) st.politicalPressures.businessInfluence = clamp((st.politicalPressures.businessInfluence || 55) - 8, 10, 95);
@@ -21227,12 +21641,12 @@
       case 'LAW_CORPORATE_DEREGULATION_SEZ':
         st.taxRate = +(clamp((st.taxRate || 0.20) - 0.02, 0.10, 0.45)).toFixed(2);
         st.gdpB = rnd1(st.gdpB * 1.015);
-        st.treasuryB = rnd1(Math.max(8, (st.treasuryB || 50) - Math.min(12, st.treasuryB * 0.05)));
+        debitTreasury(fiscalUnit(0.010));
         st.approval = clamp(rnd1((st.approval || 70) - 3), 5, 99);
         if (st.politicalPressures) st.politicalPressures.businessInfluence = clamp((st.politicalPressures.businessInfluence || 55) + 9, 10, 95);
         break;
       case 'LAW_STATE_MONOPOLY_PROTECTION': {
-        st.treasuryB = rnd1((st.treasuryB || 50) + 14);
+        st.treasuryB = rnd1(finiteNum(st.treasuryB, 0) + fiscalUnit(0.012));
         if (st.centralBank) st.centralBank.inflationPct = +(clamp((st.centralBank.inflationPct || 2.5) + 0.5, 0.2, 120)).toFixed(2);
         const partnerId = (st.tradePartners && st.tradePartners[0]) || (st.rivalries && st.rivalries[0]) || (st.id === 'US' ? 'CN' : 'US');
         if (world.states[partnerId]) {
@@ -21241,7 +21655,7 @@
         break;
       }
       case 'LAW_STRATEGIC_CHIPS_SUBSIDY':
-        st.treasuryB = rnd1(Math.max(8, (st.treasuryB || 50) - 16));
+        debitTreasury(fiscalUnit(0.014));
         st.gdpB = rnd1(st.gdpB * 1.012);
         st.researchPoints = (st.researchPoints || 50) + 35;
         if (st.strategicResources) {
@@ -21249,7 +21663,7 @@
         }
         break;
       case 'LAW_DEFENSE_POWERS_CONSCRIPTION':
-        st.treasuryB = rnd1(Math.max(8, (st.treasuryB || 50) - 15));
+        debitTreasury(fiscalUnit(0.013));
         Object.values(world.camps || {}).forEach((cp) => {
           if (cp.stateId === st.id) cp.troops = Math.round((cp.troops || 15000) * 1.10);
         });
@@ -21267,15 +21681,19 @@
         st.approval = clamp(rnd1((st.approval || 70) - 4), 5, 99);
         break;
       case 'LAW_NATIONALIZE_RARE_EARTH_ENERGY':
-        st.treasuryB = rnd1((st.treasuryB || 50) + 26);
+        st.treasuryB = rnd1(finiteNum(st.treasuryB, 0) + fiscalUnit(0.022));
         st.approval = clamp(rnd1((st.approval || 70) + 6), 5, 99);
         if (st.strategicResources) {
           st.strategicResources.rareEarths = clamp((st.strategicResources.rareEarths || 60) + 10, 0, 100);
-          st.strategicResources.oilGas = clamp((st.strategicResources.oilGas || 60) + 8, 0, 100);
+          st.strategicResources.oil = clamp((st.strategicResources.oil || 60) + 8, 0, 100);
+        }
+        if (st.resources12) {
+          st.resources12.oil = clamp((st.resources12.oil || 50) + 8, 0, 100);
+          st.resources12.gas = clamp((st.resources12.gas || 50) + 8, 0, 100);
         }
         break;
       case 'LAW_SOVEREIGN_AI_GREEN_TRANSITION':
-        st.treasuryB = rnd1(Math.max(8, (st.treasuryB || 50) - 14));
+        debitTreasury(fiscalUnit(0.012));
         st.gdpB = rnd1(st.gdpB * 1.013);
         st.educationIndex = clamp(+((st.educationIndex || 75) + 1.5).toFixed(1), 10, 100);
         stateCities(world, st.id).forEach((c) => { c.infrastructure = clamp(rnd1((c.infrastructure || 80) + 2), 10, 100); });
@@ -21358,10 +21776,20 @@
     const rivalPower = superpowers.find((s) => !patronSt || s.id !== patronSt.id) || null;
 
     // Apply systemic effects of executive policy
+    const polUnit = (pct) => rnd1(clamp((st.gdpB || 100) * pct, 0.5, 35));
+    const debitPolTreasury = (amt) => {
+      const cur = finiteNum(st.treasuryB, 0);
+      if (cur >= amt) st.treasuryB = rnd1(cur - amt);
+      else {
+        const short = amt - cur;
+        st.treasuryB = 0;
+        if (st.sovereignDebt) st.sovereignDebt.totalDebtB = rnd1(finiteNum(st.sovereignDebt.totalDebtB, 0) + short);
+      }
+    };
     switch (spec.id) {
       case 'POL_PRICE_CAP_ENERGY_SUBSIDY':
         st.approval = clamp(rnd1((st.approval || 70) + 6), 5, 99);
-        st.treasuryB = rnd1(Math.max(5, (st.treasuryB || 50) - 12));
+        debitPolTreasury(polUnit(0.011));
         if (st.centralBank) st.centralBank.inflationPct = +(clamp((st.centralBank.inflationPct || 2.5) - 0.6, 0.2, 120)).toFixed(2);
         break;
       case 'POL_MARTIAL_CURFEW_CRACKDOWN':
@@ -21378,26 +21806,26 @@
         }
         break;
       case 'POL_BUREAUCRATIC_PURGE_ANTI_GRAFT':
-        st.treasuryB = rnd1((st.treasuryB || 50) + 15);
+        st.treasuryB = rnd1(finiteNum(st.treasuryB, 0) + polUnit(0.013));
         st.approval = clamp(rnd1((st.approval || 70) + 7), 5, 99);
         if (st.politicalPressures) st.politicalPressures.corruptionPressure = clamp((st.politicalPressures.corruptionPressure || 35) - 12, 5, 98);
         break;
       case 'POL_MILITARY_INDUSTRIAL_MOBILIZATION':
-        st.treasuryB = rnd1(Math.max(5, (st.treasuryB || 50) - 14));
+        debitPolTreasury(polUnit(0.012));
         if (st.militaryReadiness) {
           st.militaryReadiness.ammunition = clamp((st.militaryReadiness.ammunition || 80) + 8, 10, 100);
           st.militaryReadiness.equipmentReadiness = clamp((st.militaryReadiness.equipmentReadiness || 80) + 6, 10, 100);
         }
         break;
       case 'POL_CENTRAL_BANK_FORCED_MONETIZATION':
-        st.treasuryB = rnd1((st.treasuryB || 50) + 28);
+        st.treasuryB = rnd1(finiteNum(st.treasuryB, 0) + polUnit(0.022));
         if (st.centralBank) {
           st.centralBank.inflationPct = +(clamp((st.centralBank.inflationPct || 2.5) + 1.4, 0.2, 120)).toFixed(2);
           st.centralBank.currencyStability = clamp(rnd1((st.centralBank.currencyStability || 75) - 7), 10, 99);
         }
         break;
       case 'POL_FOREIGN_NAVAL_BASE_LEASE':
-        st.treasuryB = rnd1((st.treasuryB || 50) + 20);
+        st.treasuryB = rnd1(finiteNum(st.treasuryB, 0) + polUnit(0.016));
         if (patronSt) {
           if (st.relations?.[patronSt.id]) st.relations[patronSt.id].score = clamp(rnd1(st.relations[patronSt.id].score + 15), 0, 100);
           if (patronSt.relations?.[st.id]) patronSt.relations[st.id].score = clamp(rnd1(patronSt.relations[st.id].score + 15), 0, 100);
@@ -21408,21 +21836,24 @@
         }
         break;
       case 'POL_FOREIGN_RARE_EARTH_EXCLUSIVITY':
-        st.treasuryB = rnd1((st.treasuryB || 50) + 18);
+        st.treasuryB = rnd1(finiteNum(st.treasuryB, 0) + polUnit(0.015));
         if (patronSt && st.relations?.[patronSt.id]) st.relations[patronSt.id].score = clamp(rnd1(st.relations[patronSt.id].score + 12), 0, 100);
         if (rivalPower) {
           imposeTradeMeasureV230(world, rivalPower.id, st.id, 1, 'RIVALRY', { skipCascade: true });
         }
         break;
       case 'POL_FOREIGN_ALIGN_SANCTIONS_BLOC':
-        st.treasuryB = rnd1((st.treasuryB || 50) + 10);
+        st.treasuryB = rnd1(finiteNum(st.treasuryB, 0) + polUnit(0.009));
         if (rivalPower) {
           imposeTradeMeasureV230(world, st.id, rivalPower.id, 1, 'SECONDARY', { skipCascade: true });
         }
         break;
       case 'POL_FOREIGN_DEBT_FOR_PORT_SWAP':
         if (st.sovereignDebt) {
-          st.sovereignDebt.debtToGdpPct = +(Math.max(15, (st.sovereignDebt.debtToGdpPct || 65) - 8)).toFixed(1);
+          const cutDebtB = rnd1(Math.min(st.sovereignDebt.totalDebtB || 0, (st.gdpB || 100) * 0.08));
+          st.sovereignDebt.totalDebtB = rnd1(Math.max(0, (st.sovereignDebt.totalDebtB || 0) - cutDebtB));
+          st.sovereignDebt.debtToGdpPct = +((st.sovereignDebt.totalDebtB / Math.max(5, st.gdpB)) * 100).toFixed(1);
+          st.sovereignDebt.annualDebtServiceB = rnd1(st.sovereignDebt.totalDebtB * (clamp(st.sovereignDebt.bondYieldPct || 3.5, 1, 28) / 100) * 0.45);
         }
         st.approval = clamp(rnd1((st.approval || 70) - 5), 5, 99);
         break;
@@ -21435,7 +21866,7 @@
         st.gdpB = rnd1(st.gdpB * 1.011);
         if (st.centralBank) {
           st.centralBank.currencyStability = clamp(rnd1((st.centralBank.currencyStability || 75) + 5), 10, 99);
-          st.centralBank.fxReservesB = rnd1((st.centralBank.fxReservesB || 50) + 8);
+          st.centralBank.fxReservesB = rnd1(finiteNum(st.centralBank.fxReservesB, 0) + polUnit(0.008));
         }
         break;
       default:
@@ -22715,20 +23146,20 @@
         return;
       }
 
-      // Addendum Link 1: 30% of donors with treasuryB > 500 give loans instead of grants
+      // Addendum Link 1: 30% of donors with treasuryB > 500 give loans instead of grants (100% treasury conservation!)
+      if (relOf(world, victim.id, donor.id).status === 'War') return;
       const isLoan = (donor.treasuryB || 0) > 500 && rng.chance(0.30);
-      donor.treasuryB = rnd1(Math.max(0, (donor.treasuryB || 0) - amountB));
+      donor.treasuryB = rnd1(Math.max(0, finiteNum(donor.treasuryB, 0) - amountB));
       d.aidReceivedB = +(d.aidReceivedB + amountB).toFixed(2);
       d.aidOffers.push({ fromId: donor.id, amountB, accepted: true, isLoan, tick: world.tick });
 
+      victim.treasuryB = rnd1(finiteNum(victim.treasuryB, 0) + amountB);
       if (isLoan && victim.sovereignDebt) {
         if (!victim.sovereignDebt.foreignCreditors) victim.sovereignDebt.foreignCreditors = {};
         victim.sovereignDebt.foreignCreditors[donor.id] = +((victim.sovereignDebt.foreignCreditors[donor.id] || 0) + amountB).toFixed(2);
         victim.sovereignDebt.totalDebtB = rnd1((victim.sovereignDebt.totalDebtB || 0) + amountB);
-        victim.sovereignDebt.debtToGdpPct = +((victim.sovereignDebt.totalDebtB / Math.max(50, victim.gdpB || 100)) * 100).toFixed(1);
+        victim.sovereignDebt.debtToGdpPct = +((victim.sovereignDebt.totalDebtB / Math.max(5, victim.gdpB || 100)) * 100).toFixed(1);
         recomputeCreditRatingV210(victim);
-      } else {
-        victim.treasuryB = rnd1((victim.treasuryB || 0) + amountB * 0.5);
       }
 
       const rAB = relOf(world, victim.id, donor.id);
@@ -25458,16 +25889,25 @@
       return _origSetCentralBankPolicyV240(world, stateId, 'shift_reserves_to_gold_brics', value);
     }
     if (actionType === 'qe_stimulus' && st && st.centralBank && st.sovereignDebt) {
+      if (st.isExiled) return { ok: false, reason: 'รัฐบาลพลัดถิ่นไม่สามารถดำเนินนโยบายการเงินได้' };
       const cb = st.centralBank;
       const debt = st.sovereignDebt;
       const qeB = value || Math.max(15, Math.round(st.gdpB * 0.03));
-      st.treasuryB = rnd1(Math.max(0, (st.treasuryB || 0) + qeB));
-      debt.totalDebtB = rnd1((debt.totalDebtB || 0) + qeB * 0.75);
-      debt.debtToGdpPct = +((debt.totalDebtB / Math.max(50, st.gdpB)) * 100).toFixed(1);
+      st.treasuryB = rnd1(Math.max(0, finiteNum(st.treasuryB, 0) + qeB));
+      debt.totalDebtB = rnd1(finiteNum(debt.totalDebtB, 0) + qeB);
+      debt.debtToGdpPct = +((debt.totalDebtB / Math.max(5, st.gdpB)) * 100).toFixed(1);
+      debt.bondYieldPct = +(clamp(finiteNum(debt.bondYieldPct, 3.5) + 0.20, 1.0, 48.0)).toFixed(2);
+      debt.annualDebtServiceB = rnd1(debt.totalDebtB * (clamp(debt.bondYieldPct, 1, 28) / 100) * 0.45);
+      cb.exchangeRateIndex = +(clamp(finiteNum(cb.exchangeRateIndex, 100) * 0.97, 15, 220)).toFixed(1);
+      syncExchangeRateVsUSD(cb);
       cb.inflationPct = +(clamp((cb.inflationPct || 2.5) + 0.65, 0.2, 120.0)).toFixed(1);
       cb.monetaryStance = 'QE_STIMULUS';
       recomputeCreditRatingV210(st);
       const msg = `🏦💸 [มาตรการผ่อนคลายเชิงปริมาณ (QE Stimulus)] ${cb.bankName} อัดฉีดสภาพคล่องฉุกเฉิน $${qeB}B เข้าสู่งบคงคลังและตลาดพันธบัตรของ ${shortNameTh(st)} เพื่อรับมือวิกฤต (หนี้สาธารณะ ${debt.debtToGdpPct}% ของ GDP, เงินเฟ้อ ${cb.inflationPct}%)`;
+      if (world.globalFinancialSystem && Array.isArray(world.globalFinancialSystem.financialTransactionsLog)) {
+        world.globalFinancialSystem.financialTransactionsLog.unshift({ tick: world.tick, date: world.dateString, actorId: stateId, targetId: stateId, type: 'qe_stimulus', summary: msg });
+        if (world.globalFinancialSystem.financialTransactionsLog.length > 60) world.globalFinancialSystem.financialTransactionsLog.length = 60;
+      }
       addChronicle(world, 'CENTRAL_BANK', msg, stateId);
       return { ok: true, actionType: 'qe_stimulus', centralBank: cb, sovereignDebt: debt, narrative: msg };
     }
@@ -28874,7 +29314,7 @@
         }
       } else if (respKind === 'CO_OPT') {
         const costB = +((st.gdpB || 500) * 0.0002).toFixed(2);
-        st.treasuryB = rnd1(Math.max(5, (st.treasuryB || 100) - costB));
+        st.treasuryB = rnd1(Math.max(0, finiteNum(st.treasuryB, 0) - costB));
         cities.forEach((c) => {
           c.infrastructure = clamp(rnd1((c.infrastructure || 75) + 0.5), 10, 100);
           c.economy = clamp(rnd1((c.economy || 75) + 0.4), 10, 100);
@@ -28953,7 +29393,7 @@
         st.stability = clamp(rnd1((st.stability || 70) - 0.3), 5, 100);
         st.warExhaustion = clamp(rnd1((st.warExhaustion || 0) + 0.2), 0, 100);
         const coinCostB = +((st.gdpB || 500) * 0.0002).toFixed(2);
-        st.treasuryB = rnd1(Math.max(2, (st.treasuryB || 100) - coinCostB));
+        st.treasuryB = rnd1(Math.max(0, finiteNum(st.treasuryB, 0) - coinCostB));
 
         // Addendum Link 6: Military readiness & camp supplies drain + logisticsDirty
         if (st.militaryReadiness) {
@@ -28976,7 +29416,7 @@
           if (typeof setCentralBankPolicyV210 === 'function' && rng.chance(0.15)) {
             if (st.centralBank.inflationPct > 6.5) {
               setCentralBankPolicyV210(world, st.id, 'hike_rate', 0.25);
-            } else if ((st.treasuryB || 100) < 35) {
+            } else if (finiteNum(st.treasuryB, 0) < 35) {
               setCentralBankPolicyV210(world, st.id, 'issue_bonds', 15);
             }
           }
@@ -29900,8 +30340,9 @@
       targetCity.economy = rnd1(Math.max(15, (targetCity.economy ?? 80) * 0.94));
       targetCity.infrastructure = rnd1(Math.max(15, (targetCity.infrastructure ?? 80) - 4));
       if (targetCity.port !== undefined) targetCity.port = Math.max(1, (targetCity.port || 2) - 1);
-      if (st.resources12 && st.resources12.energy !== undefined) {
-        st.resources12.energy = clamp(rnd1((st.resources12.energy || 70) - 3), 5, 100);
+      if (st.resources12) {
+        if (st.resources12.oil !== undefined) st.resources12.oil = clamp(rnd1((st.resources12.oil || 50) - 2), 0, 100);
+        if (st.resources12.gas !== undefined) st.resources12.gas = clamp(rnd1((st.resources12.gas || 50) - 2), 0, 100);
       }
     }
 
@@ -35061,6 +35502,7 @@
     b.infrastructure = +(iNew / sumB).toFixed(6);
     b.education = +(eNew / sumB).toFixed(6);
     b.logistics = +(1.0 - (b.military + b.infrastructure + b.education)).toFixed(6);
+    normalizeBudgetAllocation(b);
 
     // 3. st.policy enum & st._warProneV260 (0.7 DOVE ... 1.6 HAWK)
     const hasRival = Array.isArray(st.rivalries) && st.rivalries.length > 0;
@@ -35128,7 +35570,7 @@
       if (platform.centralBankStance === 'POPULIST') {
         st.centralBank.independence = +(Math.max(15, st.centralBank.independence - 1.0)).toFixed(1);
         const yrsToElec = (st.partySystemV260?.nextElectionYear || (world.year + 2)) - (world.year || 2026);
-        if (yrsToElec <= 1 && (st.centralBank.inflationPct || 2.5) < 8.0 && rng.chance(0.20)) {
+        if (yrsToElec <= 1 && st.centralBank.independence < 55 && (st.centralBank.inflationPct || 2.5) < 8.0 && rng.chance(0.20)) {
           if (typeof setCentralBankPolicyV210 === 'function') {
             setCentralBankPolicyV210(world, st.id, 'cut_rate', 0.25);
           }
@@ -38877,7 +39319,7 @@
     const mr = st.militaryReadiness || {};
     const mig = st.migrationV230 || {};
     const leg = st.legislationV230 || {};
-    const enactedLaws = Array.isArray(leg.enacted) ? leg.enacted : [];
+    const enactedLaws = (leg && Array.isArray(leg.enactedLaws)) ? leg.enactedLaws : (Array.isArray(leg?.enacted) ? leg.enacted : []);
     const wars = typeof getWarsOf === 'function' ? getWarsOf(world, st.id) : [];
     const atWar = wars.length > 0;
 
@@ -38890,11 +39332,12 @@
 
     // Active disasters in st.id
     const activeDisasters = (world.disasterV240 && Array.isArray(world.disasterV240.active))
-      ? world.disasterV240.active.filter((d) => d && d.stateId === st.id)
+      ? world.disasterV240.active.filter((d) => d && d.stateId === st.id && d.phase !== 'COMPLETE')
       : [];
-    const hasFamineOrFlood = activeDisasters.some((d) => d.type === 'DROUGHT_FAMINE' || d.type === 'FLOOD');
-    const hasEpidemic = activeDisasters.some((d) => d.type === 'EPIDEMIC') || Boolean(st.pandemicState && st.pandemicState.active);
-    const hasClimateDis = activeDisasters.some((d) => ['STORM', 'WILDFIRE', 'DROUGHT_FAMINE', 'FLOOD'].includes(d.type));
+    const hasFamineOrFlood = activeDisasters.some((d) => (d.typeId || d.type) === 'DROUGHT_FAMINE' || (d.typeId || d.type) === 'FLOOD');
+    const hasEpidemic = activeDisasters.some((d) => (d.typeId || d.type) === 'EPIDEMIC' && d.epidemic?.phase !== 'ENDED') ||
+      (world.disasterV240?.active || []).some((d) => d && (d.typeId || d.type) === 'EPIDEMIC' && d.epidemic?.phase !== 'ENDED' && (d.epidemic?.infectedM?.[st.id] || 0) > 0);
+    const hasClimateDis = activeDisasters.some((d) => ['STORM', 'WILDFIRE', 'DROUGHT_FAMINE', 'FLOOD'].includes(d.typeId || d.type));
     const maxDisSev = activeDisasters.reduce((mx, d) => Math.max(mx, d.severity || 1), 0);
 
     // Cities stats
@@ -38927,7 +39370,8 @@
     const rawNeeds = {};
 
     // 1. ENERGY
-    const oilGasAvg = ((sr.oil ?? 50) + (sr.gas ?? 50)) / 2;
+    const r12 = st.resources12 || st.resources || {};
+    const oilGasAvg = ((sr.oil ?? r12.oil ?? 50) + (r12.gas ?? sr.gas ?? 55)) / 2;
     rawNeeds.ENERGY = {
       intensity: clamp(Math.round((100 - oilGasAvg) * 0.65 + maxSanctionLv * 8 + (atWar ? 18 : 0)), 5, 100),
       driversTh: [
@@ -38938,7 +39382,7 @@
     };
 
     // 2. FOOD
-    const foodRes = sr.food ?? 60;
+    const foodRes = sr.foodGrain ?? r12.foodGrain ?? sr.food ?? 60;
     rawNeeds.FOOD = {
       intensity: clamp(Math.round((100 - foodRes) * 0.55 + (100 - avgAgri) * 0.35 + (hasFamineOrFlood ? 28 : 0) + (atWar ? 12 : 0) + Math.min(15, (mig.hostedM || 0) * 6)), 5, 100),
       driversTh: [
@@ -38969,7 +39413,7 @@
     };
 
     // 5. DEFENSE_EQUIPMENT
-    const milReady = mr.overall ?? 70;
+    const milReady = mr.overallScore ?? mr.overall ?? 72;
     const rivalsCnt = Array.isArray(st.rivalries) ? st.rivalries.length : 0;
     rawNeeds.DEFENSE_EQUIPMENT = {
       intensity: clamp(Math.round((atWar ? 38 : 0) + wars.length * 10 + (100 - milReady) * 0.55 + rivalsCnt * 6 + (st.warExhaustion || 0) * 0.25), 5, 100),
@@ -39000,7 +39444,7 @@
     };
 
     // 8. HOUSING_REFUGEE_SERVICES
-    const hostedM = (mig.hostedM || 0) + (mig.internallyDisplacedM || 0);
+    const hostedM = (mig.hostedM || 0) + (mig.displacedInternalM || mig.internallyDisplacedM || 0);
     rawNeeds.HOUSING_REFUGEE_SERVICES = {
       intensity: clamp(Math.round(22 + hostedM * 28 + activeDisasters.length * 10 + (atWar ? 14 : 0)), 5, 100),
       driversTh: [
@@ -39009,8 +39453,10 @@
     };
 
     // 9. HEALTH
+    const avgCityLiving = stCities.length > 0 ? stCities.reduce((s, c) => s + ((c.economy ?? 65) + (c.infrastructure ?? 65)) / 2, 0) / stCities.length : (st.educationIndex ?? 65);
+    const livingStd = st.livingStandard ?? avgCityLiving;
     rawNeeds.HEALTH = {
-      intensity: clamp(Math.round(25 + (hasEpidemic ? 42 : 0) + activeDisasters.length * 14 + maxDisSev * 4 + (atWar ? 12 : 0) + Math.max(0, 70 - (st.livingStandard || 70)) * 0.5), 5, 100),
+      intensity: clamp(Math.round(25 + (hasEpidemic ? 42 : 0) + activeDisasters.length * 14 + maxDisSev * 4 + (atWar ? 12 : 0) + Math.max(0, 70 - livingStd) * 0.5), 5, 100),
       driversTh: [
         ...(hasEpidemic ? ['การแพร่ระบาดของโรคติดต่อและวิกฤตสาธารณสุข'] : []),
         ...(activeDisasters.length > 0 ? ['ความต้องการเวชภัณฑ์ฉุกเฉินจากภัยพิบัติ'] : ['ยกระดับระบบสาธารณสุขและเวชภัณฑ์ในประเทศ'])
@@ -39041,7 +39487,7 @@
 
     // 12. GREEN_ENERGY
     const hasGreenLaw = enactedLaws.some((l) => l && String(l.lawId || l.id || '').includes('GREEN'));
-    const cleanRes = sr.cleanEnergy ?? 45;
+    const cleanRes = sr.cleanEnergy ?? Math.round(((st.industrialSectors?.energyIndustry ?? 55) * 0.5) + ((st.educationIndex ?? 70) * 0.4));
     rawNeeds.GREEN_ENERGY = {
       intensity: clamp(Math.round((100 - cleanRes) * 0.6 + (hasClimateDis ? 22 : 0) + (hasGreenLaw ? 16 : 6) + (oilGasAvg < 45 ? 12 : 0)), 10, 100),
       driversTh: [
@@ -39051,7 +39497,8 @@
     };
 
     // 13. CYBER_INFO_SECURITY
-    const cyberLv = (st.techBranches && st.techBranches.cyber) || 2;
+    const cyberScore = st.nuclear?.cyberPower ?? st.techBranches?.softwareAvionics ?? 50;
+    const cyberLv = clamp(Math.round(cyberScore / 20), 1, 5);
     rawNeeds.CYBER_INFO_SECURITY = {
       intensity: clamp(Math.round(28 + interferenceCount * 14 + infoOpsCount * 10 + (6 - Math.min(5, cyberLv)) * 8 + (atWar ? 15 : 0)), 10, 100),
       driversTh: [
@@ -39079,7 +39526,7 @@
     };
 
     // 16. MEDIA_ENTERTAINMENT
-    const mediaCtrl = st.politicalPressures?.mediaControl ?? 35;
+    const mediaCtrl = st.informationOps?.mediaControl ?? st.politicalPressures?.mediaControl ?? 40;
     const peaceBoom = !atWar && (st.stability || 65) >= 65 ? 16 : 0;
     rawNeeds.MEDIA_ENTERTAINMENT = {
       intensity: clamp(Math.round(18 + peaceBoom + Math.abs(mediaCtrl - 50) * 0.35), 8, 100),
@@ -39101,7 +39548,7 @@
       const existingCnt = cntByNeed[nid] || 0;
       const requiredCap = Math.max(4.0, (intensity / 100) * demandScale * 2.5);
       const coverageRatio = clamp(existingCap / (requiredCap + existingCap), 0, 0.85);
-      const unmetPct = clamp(Math.round(intensity * (1 - coverageRatio * 0.65) - existingCnt * 4), 0, 100);
+      const unmetPct = clamp(Math.round(intensity * (1 - coverageRatio * 0.65) - existingCnt * 12), 0, 100);
       const prev = prevNeeds[nid];
       const prevInt = prev && typeof prev.intensity === 'number' ? prev.intensity : intensity;
       const diff = intensity - prevInt;
@@ -40051,12 +40498,18 @@
       ceo.wealthM = +(Math.max(1, (ceo.wealthM || 20) * 0.60)).toFixed(2);
     }
     if (st) {
+      const gdpLoss = Math.min(st.gdpB * 0.015, (comp.capitalB || 1) * 0.35);
+      st.gdpB = rnd1(Math.max(5, st.gdpB - gdpLoss));
+      if (st.politicalPressures) {
+        st.politicalPressures.economicPressure = clamp(rnd1((st.politicalPressures.economicPressure || 25) + clamp((comp.capitalB || 1) * 0.15, 0.5, 6)), 5, 99);
+      }
       if (st.sovereignDebt) {
         st.sovereignDebt.bondYieldPct = +(clamp((st.sovereignDebt.bondYieldPct || 3.8) + 0.08, 0.5, 48)).toFixed(2);
       }
       const ct = comp.cityId && world.cities ? world.cities[comp.cityId] : null;
       if (ct) {
         ct.unrest = clamp((ct.unrest || 15) + 2, 0, 100);
+        ct.economy = clamp(rnd1((ct.economy || 70) - 1.5), 10, 100);
       }
     }
 
@@ -40103,7 +40556,7 @@
     comp.nationalizedV270 = true;
     comp.ownersV270 = [{ stateId: comp.stateId, pct: 100 }];
     if (st) {
-      st.treasuryB = +((st.treasuryB || 20) + (comp.capitalB || 1) * 0.15).toFixed(2);
+      st.treasuryB = +(finiteNum(st.treasuryB, 0) + (comp.capitalB || 1) * 0.15).toFixed(2);
       st._seizureRiskAddV270 = clamp((st._seizureRiskAddV270 || 0) + 12, 0, 45);
     }
     if (Array.isArray(comp.historyV270)) {
@@ -40150,6 +40603,16 @@
     comp.stateId = destSt.id;
     comp.cityId = (destSt.cities && destSt.cities[0]) || comp.cityId;
     if (ceo) ceo.stateId = destSt.id;
+    if (oldSt && oldSt.id !== destSt.id) {
+      const capFlight = Math.min(oldSt.gdpB * 0.01, (comp.capitalB || 1) * 0.25);
+      oldSt.gdpB = rnd1(Math.max(5, oldSt.gdpB - capFlight));
+      destSt.gdpB = rnd1(destSt.gdpB + capFlight);
+      if (oldSt.centralBank && destSt.centralBank) {
+        const fxFlight = Math.min(finiteNum(oldSt.centralBank.fxReservesB, 0) * 0.05, (comp.capitalB || 1) * 0.15);
+        oldSt.centralBank.fxReservesB = rnd1(Math.max(0, finiteNum(oldSt.centralBank.fxReservesB, 0) - fxFlight));
+        destSt.centralBank.fxReservesB = rnd1(finiteNum(destSt.centralBank.fxReservesB, 0) + fxFlight);
+      }
+    }
     if (Array.isArray(comp.historyV270)) {
       comp.historyV270.unshift({
         tick: world.tick || 0,
@@ -40289,19 +40752,23 @@
       const cb = st.centralBank || {};
       const ratePct = cb.interestRatePct ?? 3.5;
       const wars = typeof getWarsOf === 'function' ? getWarsOf(world, st.id) : [];
-      const activeSanctions = (world.tradeWarV230 && Array.isArray(world.tradeWarV230.measures))
-        ? world.tradeWarV230.measures.filter((m) => m && m.targetId === st.id && m.status === 'ACTIVE').length
-        : 0;
+      const activeSanctionMeasures = (world.tradeWarV230 && Array.isArray(world.tradeWarV230.measures))
+        ? world.tradeWarV230.measures.filter((m) => m && m.targetId === st.id && m.status === 'ACTIVE')
+        : [];
+      const activeSanctions = activeSanctionMeasures.length;
+      const sanctionWeight = activeSanctionMeasures.reduce((acc, m) => acc + (m.level || 1), 0);
 
-      // Solvency & Capital growth dynamics
+      // Solvency & Capital growth dynamics with diminishing returns above $250B
       const demandPull = (needInt - 42) * 0.0025;
       const rateDrag = Math.max(0, ratePct - 5.0) * 0.004;
-      const sanctionDrag = activeSanctions * 0.006;
+      const sanctionDrag = sanctionWeight * 0.003;
       const warEffect = (needId === 'DEFENSE_EQUIPMENT' || needId === 'RECONSTRUCTION') ? wars.length * 0.012 : -wars.length * 0.008;
-      const netGrowthRate = clamp(demandPull - rateDrag - sanctionDrag + warEffect + (rng.next() - 0.46) * 0.03, -0.12, 0.14);
+      const sizeDamp = (comp.capitalB || 1) > 250 ? -Math.min(0.06, ((comp.capitalB - 250) / 500) * 0.04) : 0;
+      const netGrowthRate = clamp(demandPull - rateDrag - sanctionDrag + warEffect + sizeDamp + (rng.next() - 0.46) * 0.03, -0.12, 0.14);
 
       comp.capitalB = +(Math.max(0.05, (comp.capitalB || 1) * (1 + netGrowthRate))).toFixed(3);
-      comp.exportRevenueB = +(Math.max(0.02, comp.capitalB * ((comp.exportCap || 50) / 350))).toFixed(2);
+      const expDiscount = clamp(1 - sanctionWeight * 0.08 - (st.strategicResources?.blockadedBy ? 0.35 : 0), 0.15, 1.0);
+      comp.exportRevenueB = +(Math.max(0.02, comp.capitalB * ((comp.exportCap || 50) / 350) * expDiscount)).toFixed(2);
 
       // Update solvency
       const solvDelta = Math.round(netGrowthRate * 85 - (ratePct > 8 ? 5 : 0) - activeSanctions * 3 + (rng.int(-3, 3)));
@@ -40372,20 +40839,26 @@
     }
 
     if (activeNow.length > 50 && rng.chance(0.14)) {
-      const authComps = activeNow.filter((c) => {
+      const natCands = activeNow.filter((c) => {
         if (!c || c.nationalizedV270) return false;
         const st = world.states[c.stateId];
-        return st && (['Authoritarian', 'Military_Junta', 'Communist'].includes(st.regimeCategory) ||
-          (st.legislationV230?.enacted || []).some((l) => String(l?.lawId || '').includes('NATIONALIZATION')));
+        return st && (['Authoritarian', 'Military_Junta', 'One_Party', 'Communist'].includes(st.regimeCategory) ||
+          (st.legislationV230?.enactedLaws || st.legislationV230?.enacted || []).some((l) => String(l?.lawId || '').includes('NATIONALIZ')));
       });
-      if (authComps.length > 0) {
-        const target = rng.pick(authComps);
-        if (rng.chance(0.55)) {
-          nationalizeCompanyV270(world, target, rng);
-        } else {
-          const safeSt = Object.values(world.states).find((s) => s && !s.isExiled && s.id !== target.stateId && (s.stability || 70) >= 68);
-          if (safeSt) relocateCompanyV270(world, target, safeSt.id, rng);
-        }
+      const relocCands = activeNow.filter((c) => {
+        if (!c || c.nationalizedV270) return false;
+        const st = world.states[c.stateId];
+        if (!st) return false;
+        const sPain = (world.tradeWarV230?.measures || []).filter((m) => m && m.targetId === st.id && m.status === 'ACTIVE').reduce((a, m) => a + (m.level || 1) * 10, 0);
+        return sPain >= 45 || st.sovereignDebt?.inDebtCrisis || (st.centralBank?.currencyStability ?? 75) < 45 || (st._seizureRiskAddV270 || 0) > 20 ||
+          ['Authoritarian', 'Military_Junta', 'One_Party', 'Communist'].includes(st.regimeCategory);
+      });
+      if (natCands.length > 0 && rng.chance(0.55)) {
+        nationalizeCompanyV270(world, rng.pick(natCands), rng);
+      } else if (relocCands.length > 0) {
+        const target = rng.pick(relocCands);
+        const safeSt = Object.values(world.states).find((s) => s && !s.isExiled && s.id !== target.stateId && (s.stability || 70) >= 68 && !s.sovereignDebt?.inDebtCrisis);
+        if (safeSt) relocateCompanyV270(world, target, safeSt.id, rng);
       }
     }
   }
