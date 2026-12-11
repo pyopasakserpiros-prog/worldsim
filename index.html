@@ -672,6 +672,102 @@
     cb.exchangeRateVsUSD = +(baseRate * (100 / idx)).toFixed(4);
   }
 
+  function isActiveWar(w) {
+    return !!(w && (w.status === 'War' || w.status === 'Active'));
+  }
+
+  function returnFieldArmyTroopsToCamp(world, f) {
+    if (!world || !f) return 0;
+    const troops = Math.max(0, Math.round(finiteNum(f.troops, 0)));
+    if (troops <= 0) {
+      f.troops = 0;
+      return 0;
+    }
+    let dest = f.homeCampId && world.camps ? world.camps[f.homeCampId] : null;
+    if (!dest || dest.stateId !== f.stateId) {
+      const friendly = Object.values(world.camps || {}).filter((c) => c && c.stateId === f.stateId);
+      if (friendly.length > 0) {
+        friendly.sort((a, b) => Math.hypot((a.x || 0) - (f.x || 0), (a.y || 0) - (f.y || 0)) - Math.hypot((b.x || 0) - (f.x || 0), (b.y || 0) - (f.y || 0)));
+        dest = friendly[0];
+      } else {
+        dest = null;
+      }
+    }
+    if (dest) {
+      dest.troops = Math.max(0, Math.round(finiteNum(dest.troops, 0)) + troops);
+    }
+    f.troops = 0;
+    return troops;
+  }
+
+  function deductStateEquipment(world, stateId, category, amount, preferredCamp = null) {
+    const target = Math.max(0, Math.round(finiteNum(amount, 0)));
+    if (!world || !stateId || target <= 0) return 0;
+    const camps = [];
+    if (preferredCamp && preferredCamp.stateId === stateId) camps.push(preferredCamp);
+    Object.values(world.camps || {}).forEach((cp) => {
+      if (cp && cp.stateId === stateId && cp !== preferredCamp) camps.push(cp);
+    });
+    let remaining = target;
+    for (let i = 0; i < camps.length && remaining > 0; i++) {
+      const bag = camps[i].equipment && camps[i].equipment[category];
+      if (!bag || typeof bag !== 'object') continue;
+      const keys = Object.keys(bag);
+      for (let j = 0; j < keys.length && remaining > 0; j++) {
+        const k = keys[j];
+        const avail = Math.max(0, Math.round(finiteNum(bag[k], 0)));
+        if (avail <= 0) continue;
+        const take = Math.min(avail, remaining);
+        bag[k] = avail - take;
+        remaining -= take;
+      }
+    }
+    return target - remaining;
+  }
+
+  function recomputeBaseCapacityPenalty(cp) {
+    if (!cp) return 0;
+    if (cp.baseReadiness === undefined) cp.baseReadiness = cp.readiness || 90;
+    const troopCap = cp.troopCapacity || (cp.type !== 'airbase' && cp.type !== 'naval_base' ? (cp.capacity || 35000) : 35000);
+    const troopRatio = ((cp.troops || 0) - troopCap) / Math.max(1, troopCap);
+    let specRatio = 0;
+    if (cp.type === 'airbase') {
+      const acCap = cp.aircraftCapacity || 96;
+      specRatio = (sumCategory(cp.equipment, 'aircraft') - acCap) / Math.max(1, acCap);
+    } else if (cp.type === 'naval_base') {
+      const berthCap = cp.berthCapacity || 28;
+      specRatio = (sumCategory(cp.equipment, 'ships') - berthCap) / Math.max(1, berthCap);
+    }
+    const overRatio = Math.max(troopRatio, specRatio);
+    if (overRatio > 0) {
+      const pen = clamp(Math.round(overRatio * 35), 4, 30);
+      cp.overCapacityPenalty = pen;
+      cp.readiness = clamp(cp.baseReadiness - Math.round(pen * 0.4), 25, 100);
+      cp.maintenanceEfficiency = clamp((cp.maintenanceCapacity || 90) - pen, 25, 100);
+      cp.vulnerability = clamp(25 + pen * 1.5, 10, 95);
+      return pen;
+    }
+    cp.overCapacityPenalty = 0;
+    cp.readiness = cp.baseReadiness;
+    cp.maintenanceEfficiency = cp.maintenanceCapacity || 90;
+    cp.vulnerability = 18;
+    return 0;
+  }
+
+  function requiresSeaCrossing(world, stA, stB) {
+    if (!stA || !stB) return false;
+    const islandIds = new Set(['US', 'GB', 'JP', 'AU', 'TW', 'ID', 'PH', 'SG', 'NZ', 'LK', 'CU', 'IS']);
+    if (islandIds.has(stA.id) !== islandIds.has(stB.id)) return true;
+    if (islandIds.has(stA.id) && islandIds.has(stB.id) && stA.id !== stB.id) {
+      const dx = Math.hypot((stA.mapCenter?.x || 0) - (stB.mapCenter?.x || 0), (stA.mapCenter?.y || 0) - (stB.mapCenter?.y || 0));
+      if (dx > 85) return true;
+    }
+    const cA = stA.mapCenter || { x: 500, y: 250 };
+    const cB = stB.mapCenter || { x: 500, y: 250 };
+    const dist = Math.hypot(cA.x - cB.x, cA.y - cB.y);
+    return dist > 260 && stA.region !== stB.region;
+  }
+
   // =========================================================================
   // 1. REGIONAL NAME POOLS (Rule 13: Contextual regional names, including Thai!)
   // =========================================================================
@@ -2637,19 +2733,34 @@
       cv.y = Math.round(cv.fromY + (cv.toY - cv.fromY) * clamped);
 
       if (cv.progress >= 1) {
-        const targetNode = world.camps[cv.toId] || world.cities[cv.toId] || world.carriers[cv.toId];
-        if (targetNode) {
-          if (world.carriers[cv.toId]) {
-            targetNode.supplies.aviationFuel += cv.cargo.fuel || 0;
-            targetNode.supplies.fleetFuel += Math.round((cv.cargo.fuel || 0) * 0.5);
-            targetNode.supplies.airOrdnance += cv.cargo.ammo || 0;
-            targetNode.supplies.rations += cv.cargo.rations || 0;
-            targetNode.supplies.spareParts += cv.cargo.spareParts || 0;
+        let targetNode = world.camps[cv.toId] || world.cities[cv.toId] || world.carriers[cv.toId];
+        if (targetNode && targetNode.stateId !== cv.stateId) {
+          const originCamp = cv.fromId ? (world.camps[cv.fromId] || world.cities[cv.fromId]) : null;
+          if (originCamp && originCamp.stateId === cv.stateId) {
+            targetNode = originCamp;
           } else {
-            targetNode.supplies.fuel += cv.cargo.fuel || 0;
-            targetNode.supplies.ammo += cv.cargo.ammo || 0;
-            targetNode.supplies.rations += cv.cargo.rations || 0;
-            targetNode.supplies.spareParts += cv.cargo.spareParts || 0;
+            const friendlyCamps = Object.values(world.camps || {}).filter((c) => c && c.stateId === cv.stateId);
+            targetNode = friendlyCamps[0] || null;
+          }
+          if (targetNode) {
+            addLogisticsLog(world, cv.stateId, `🔄 ขบวนส่งกำลังบำรุงเปลี่ยนเส้นทางกลับ ${targetNode.name} หลังเป้าหมายเดิมถูกยึดครอง`);
+          }
+        }
+        if (targetNode) {
+          if (world.carriers[targetNode.id]) {
+            const fuelTotal = Math.max(0, Math.round(cv.cargo.fuel || 0));
+            const toFleet = Math.round(fuelTotal * 0.6);
+            const toAv = fuelTotal - toFleet;
+            targetNode.supplies.fleetFuel = finiteNum(targetNode.supplies.fleetFuel, 0) + toFleet;
+            targetNode.supplies.aviationFuel = finiteNum(targetNode.supplies.aviationFuel, 0) + toAv;
+            targetNode.supplies.airOrdnance = finiteNum(targetNode.supplies.airOrdnance, 0) + (cv.cargo.ammo || 0);
+            targetNode.supplies.rations = finiteNum(targetNode.supplies.rations, 0) + (cv.cargo.rations || 0);
+            targetNode.supplies.spareParts = finiteNum(targetNode.supplies.spareParts, 0) + (cv.cargo.spareParts || 0);
+          } else {
+            targetNode.supplies.fuel = finiteNum(targetNode.supplies.fuel, 0) + (cv.cargo.fuel || 0);
+            targetNode.supplies.ammo = finiteNum(targetNode.supplies.ammo, 0) + (cv.cargo.ammo || 0);
+            targetNode.supplies.rations = finiteNum(targetNode.supplies.rations, 0) + (cv.cargo.rations || 0);
+            targetNode.supplies.spareParts = finiteNum(targetNode.supplies.spareParts, 0) + (cv.cargo.spareParts || 0);
             if (cv.cargo.equipment && targetNode.equipment) {
               Object.keys(cv.cargo.equipment).forEach((cat) => {
                 if (!targetNode.equipment[cat]) targetNode.equipment[cat] = {};
@@ -2663,7 +2774,7 @@
           addLogisticsLog(
             world,
             cv.stateId,
-            `✅ ขบวนส่งกำลังบำรุงจาก ${cv.fromName} เดินทางถึง ${cv.toName} เรียบร้อยแล้ว`
+            `✅ ขบวนส่งกำลังบำรุงจาก ${cv.fromName} เดินทางถึง ${targetNode.name} เรียบร้อยแล้ว`
           );
         }
         world.convoys.splice(i, 1);
@@ -2689,6 +2800,7 @@
       const ratio = 0.45;
       csg.targetX = Math.round(csg.x + (targetNode.x - csg.x) * ratio);
       csg.targetY = Math.round(csg.y + (targetNode.y - csg.y) * ratio);
+      return { ok: false, enRoute: true, reason: `${csg.name} อยู่นอกระยะโจมตี กำลังเคลื่อนกองเรือเข้าใกล้เป้าหมาย` };
     }
 
     let strikePower = 0;
@@ -2737,8 +2849,8 @@
     } else {
       const supplyDmg = Math.round(netEffectiveness * 220);
       if (targetNode.supplies) {
-        targetNode.supplies.fuel = Math.max(100, targetNode.supplies.fuel - supplyDmg);
-        targetNode.supplies.ammo = Math.max(100, targetNode.supplies.ammo - supplyDmg);
+        targetNode.supplies.fuel = Math.max(0, finiteNum(targetNode.supplies.fuel, 0) - supplyDmg);
+        targetNode.supplies.ammo = Math.max(0, finiteNum(targetNode.supplies.ammo, 0) - supplyDmg);
       }
       let destroyedUnits = 0;
       if (targetNode.equipment) {
@@ -3028,9 +3140,9 @@
         if (myCamps.length > 0 && enemyCamps.length > 0) {
           const atkCamp = myCamps[0];
           const defCamp = enemyCamps[0];
-          atkCamp.supplies.fuel = Math.max(100, atkCamp.supplies.fuel - 180);
-          atkCamp.supplies.ammo = Math.max(100, atkCamp.supplies.ammo - 220);
-          defCamp.supplies.ammo = Math.max(100, defCamp.supplies.ammo - 160);
+          atkCamp.supplies.fuel = Math.max(0, finiteNum(atkCamp.supplies.fuel, 0) - 180);
+          atkCamp.supplies.ammo = Math.max(0, finiteNum(atkCamp.supplies.ammo, 0) - 220);
+          defCamp.supplies.ammo = Math.max(0, finiteNum(defCamp.supplies.ammo, 0) - 160);
 
           const myPower =
             sumCategory(atkCamp.equipment, 'tanks') * 3 +
@@ -3521,7 +3633,7 @@
           const step = Math.min(dist, 14);
           csg.x = Math.round(csg.x + (dx / dist) * step);
           csg.y = Math.round(csg.y + (dy / dist) * step);
-          csg.supplies.fleetFuel = Math.max(100, csg.supplies.fleetFuel - 6);
+          csg.supplies.fleetFuel = Math.max(0, finiteNum(csg.supplies.fleetFuel, 0) - 6);
         }
       }
       const dailyBurn = Math.max(25, getCarrierAircraftTotal(csg) * 1.4);
@@ -3590,9 +3702,9 @@
         }
       });
       Object.values(world.camps).forEach((camp) => {
-        camp.supplies.rations = Math.max(200, camp.supplies.rations - Math.round(camp.troops / 250));
+        camp.supplies.rations = Math.max(0, finiteNum(camp.supplies.rations, 0) - Math.round(camp.troops / 250));
         const dailyNeed = Math.max(30, sumCategory(camp.equipment, 'tanks') * 0.8 + camp.troops / 400);
-        camp.daysOfSupply = Math.max(1, Math.round((camp.supplies.fuel + camp.supplies.ammo) / (dailyNeed * 2)));
+        camp.daysOfSupply = Math.max(1, Math.round((finiteNum(camp.supplies.fuel, 0) + finiteNum(camp.supplies.ammo, 0)) / (dailyNeed * 2)));
         if (camp.daysOfSupply < 16) {
           world.states[camp.stateId].logisticsDirty = true;
         }
@@ -3708,11 +3820,17 @@
       stB.frontlineDirty = true;
       stA.logisticsDirty = true;
       stB.logisticsDirty = true;
+      if (world.tradeWarV230 && typeof imposeTradeMeasureV230 === 'function') {
+        try {
+          imposeTradeMeasureV230(world, stateAId, stateBId, 4, 'WAR_EMBARGO');
+          imposeTradeMeasureV230(world, stateBId, stateAId, 4, 'WAR_EMBARGO');
+        } catch (e) { /* safe if tradeWarV230 not ready */ }
+      }
       addChronicle(world, 'WAR', `🔥 ประกาศสถานะสงครามระหว่าง ${stA.name} และ ${stB.name}!`, stateAId);
     } else {
       if (existingWarIdx !== -1) {
         const endingWar = world.wars[existingWarIdx];
-        const wasActiveWar = endingWar && endingWar.status === 'War';
+        const wasActiveWar = endingWar && isActiveWar(endingWar);
         world.wars.splice(existingWarIdx, 1);
         if (wasActiveWar) {
           endingWar.status = 'Ended';
@@ -3721,12 +3839,13 @@
           if (world.fieldArmies) {
             Object.keys(world.fieldArmies).forEach((fid) => {
               if (world.fieldArmies[fid] && world.fieldArmies[fid].warId === endingWar.id) {
+                returnFieldArmyTroopsToCamp(world, world.fieldArmies[fid]);
                 delete world.fieldArmies[fid];
               }
             });
           }
           [stateAId, stateBId].forEach((sid) => {
-            const stillAtWar = world.wars.some((w) => w.status === 'War' && (w.attackerId === sid || w.defenderId === sid));
+            const stillAtWar = world.wars.some((w) => isActiveWar(w) && (w.attackerId === sid || w.defenderId === sid));
             if (!stillAtWar) {
               Object.values(world.cities || {}).forEach((c) => {
                 if (c && c.stateId === sid) c.isFrontline = false;
@@ -4627,19 +4746,23 @@
       const citiesB = Object.values(world.cities).filter((c) => c.stateId === war.defenderId);
       const cityB1 = citiesB[0] || { name: 'แนวหน้าหลัก', x: 500, y: 250, terrain: 'plains' };
       const cityB2 = citiesB[1] || citiesB[0] || { name: 'แนวปีกยุทธศาสตร์', x: 520, y: 270, terrain: 'mountain' };
+      const seaCross = requiresSeaCrossing(world, stA, stB);
+      const lacksNavalSup = seaCross && atkPot.navalPower < defPot.navalPower * 0.45 && (atkPot.carriers || 0) === 0;
+      const atkMult = (war.attackerCoalitionCommand?.combatMultiplier || 1) * (lacksNavalSup ? 0.55 : 1);
+      const defMult = war.defenderCoalitionCommand?.combatMultiplier || 1;
 
       war.fronts = [
         {
           id: `${war.id}_FRONT_1`,
-          name: `แนวรบที่ 1: สมรภูมิภาคพื้นดินหลัก (${cityB1.name})`,
-          type: 'land_primary',
-          terrain: cityB1.terrain || 'plains',
+          name: `แนวรบที่ 1: ${seaCross ? 'สมรภูมิยกพลขึ้นบก' : 'สมรภูมิภาคพื้นดินหลัก'} (${cityB1.name})`,
+          type: seaCross ? 'amphibious_assault' : 'land_primary',
+          terrain: seaCross ? 'coastal' : (cityB1.terrain || 'plains'),
           x: Math.round(((stA ? stA.mapCenter.x : 400) + cityB1.x) / 2),
           y: Math.round(((stA ? stA.mapCenter.y : 250) + cityB1.y) / 2),
           controlPct: 50, // >50 favors attacker, <50 favors defender
-          attackerPower: atkPot.landPower,
-          defenderPower: defPot.landPower,
-          statusText: 'กำลังปะทะด้วยยานเกราะและปืนใหญ่'
+          attackerPower: Math.round(atkPot.landPower * atkMult),
+          defenderPower: Math.round(defPot.landPower * defMult),
+          statusText: seaCross ? 'ปฏิบัติการยกพลขึ้นบกข้ามทะเล' : 'กำลังปะทะด้วยยานเกราะและปืนใหญ่'
         },
         {
           id: `${war.id}_FRONT_2`,
@@ -4649,8 +4772,8 @@
           x: Math.round(((stA ? stA.mapCenter.x : 400) + cityB2.x) / 2) + 18,
           y: Math.round(((stA ? stA.mapCenter.y : 250) + cityB2.y) / 2) - 14,
           controlPct: 50,
-          attackerPower: Math.round(atkPot.landPower * 0.65),
-          defenderPower: Math.round(defPot.landPower * 0.70),
+          attackerPower: Math.round(atkPot.landPower * 0.65 * atkMult),
+          defenderPower: Math.round(defPot.landPower * 0.70 * defMult),
           statusText: 'รบหน่วงเวลาและตัดเส้นทางลำเลียงเสบียง'
         },
         {
@@ -4683,13 +4806,19 @@
       }
     } else {
       // Refresh front power numbers dynamically and advance frontline control based on realistic potential ratio!
+      const stA = world.states[war.attackerId];
+      const stB = world.states[war.defenderId];
+      const seaCross = requiresSeaCrossing(world, stA, stB);
+      const lacksNavalSup = seaCross && atkPot.navalPower < defPot.navalPower * 0.45 && (atkPot.carriers || 0) === 0;
+      const atkMult = (war.attackerCoalitionCommand?.combatMultiplier || 1) * (lacksNavalSup ? 0.55 : 1);
+      const defMult = war.defenderCoalitionCommand?.combatMultiplier || 1;
       war.fronts.forEach((fr) => {
-        if (fr.type === 'land_primary') {
-          fr.attackerPower = atkPot.landPower;
-          fr.defenderPower = defPot.landPower;
+        if (fr.type === 'land_primary' || fr.type === 'amphibious_assault') {
+          fr.attackerPower = Math.round(atkPot.landPower * atkMult);
+          fr.defenderPower = Math.round(defPot.landPower * defMult);
         } else if (fr.type === 'land_flank') {
-          fr.attackerPower = Math.round(atkPot.landPower * 0.65);
-          fr.defenderPower = Math.round(defPot.landPower * 0.72 * (fr.terrain === 'mountain' ? 1.2 : 1.0));
+          fr.attackerPower = Math.round(atkPot.landPower * 0.65 * atkMult);
+          fr.defenderPower = Math.round(defPot.landPower * 0.72 * defMult * (fr.terrain === 'mountain' ? 1.2 : 1.0));
         } else if (fr.type === 'air_theater') {
           fr.attackerPower = atkPot.airPower;
           fr.defenderPower = defPot.airPower;
@@ -5002,7 +5131,7 @@
   // =========================================================================
   function executeInternationalArmsDeal(world, buyerStateId, sellerStateId = null) {
     const buyer = world.states[buyerStateId];
-    if (!buyer) return { ok: false, reason: 'ไม่พบรัฐผู้ซื้อ' };
+    if (!buyer || buyer.isExiled) return { ok: false, reason: 'ไม่พบรัฐผู้ซื้อหรือรัฐอยู่ในสถานะลี้ภัย' };
     ensureStateStrategicResources(world, buyer);
 
     if (buyer.strategicResources.blockadedBy) {
@@ -5010,27 +5139,45 @@
     }
 
     // Pick best friendly/non-hostile arms exporter
-    const exporters = ['US', 'CN', 'DE', 'FR', 'RU', 'KR'].filter((id) => id !== buyerStateId && world.states[id]);
+    const exporters = ['US', 'CN', 'DE', 'FR', 'RU', 'KR'].filter((id) => {
+      if (id === buyerStateId || !world.states[id] || world.states[id].isExiled) return false;
+      const rel = buyer.relations?.[id];
+      if (rel && (rel.status === 'War' || rel.status === 'Hostile')) return false;
+      if ((buyer.sanctionedBy || []).includes(id) || (world.states[id].sanctionedBy || []).includes(buyerStateId)) return false;
+      return true;
+    });
     let chosenSellerId = sellerStateId;
     if (!chosenSellerId || !ARMS_EXPORT_PACKAGES[chosenSellerId] || chosenSellerId === buyerStateId) {
       chosenSellerId = exporters.sort((a, b) => {
         const relA = buyer.relations[a]?.score || 50;
         const relB = buyer.relations[b]?.score || 50;
         return relB - relA;
-      })[0] || 'US';
+      })[0] || exporters[0] || 'US';
     }
 
     const pkg = ARMS_EXPORT_PACKAGES[chosenSellerId] || ARMS_EXPORT_PACKAGES.US;
     const seller = world.states[chosenSellerId];
-    if (!seller) return { ok: false, reason: 'ไม่พบรัฐผู้ขายอาวุธ' };
-
-    if (buyer.treasuryB < pkg.costB) {
-      return { ok: false, reason: `งบคงคลังของ ${buyer.shortName} ($${buyer.treasuryB}B) ไม่พอสำหรับสัญญาซื้ออาวุธ ($${pkg.costB}B)` };
+    if (!seller || seller.isExiled) return { ok: false, reason: 'ไม่พบรัฐผู้ขายอาวุธ' };
+    ensureStateStrategicResources(world, seller);
+    if (seller.strategicResources.blockadedBy) {
+      return { ok: false, reason: `${seller.name} กำลังถูกปิดล้อมทางทะเล ไม่สามารถส่งออกอาวุธได้` };
     }
-
-    buyer.treasuryB = +(buyer.treasuryB - pkg.costB).toFixed(1);
-    seller.treasuryB = +(seller.treasuryB + pkg.costB).toFixed(1);
-    buyer.strategicResources.lastArmsDealTick = world.tick;
+    const relAB = buyer.relations?.[seller.id];
+    const relScore = relAB?.score ?? 50;
+    if (relAB && (relAB.status === 'War' || relAB.status === 'Hostile')) {
+      return { ok: false, reason: `${buyer.shortName} และ ${seller.shortName} อยู่ในสถานะ ${relAB.status} ไม่สามารถค้าอาวุธได้` };
+    }
+    if (relScore < 35) {
+      return { ok: false, reason: `ความสัมพันธ์ระหว่าง ${buyer.shortName} และ ${seller.shortName} ต่ำเกินไป (${relScore}/100)` };
+    }
+    if ((seller.sanctionedBy || []).includes(buyer.id) || (buyer.sanctionedBy || []).includes(seller.id)) {
+      return { ok: false, reason: 'มีมาตรการคว่ำบาตรระหว่างผู้ซื้อและผู้ขายอาวุธ' };
+    }
+    const twMeasures = world.tradeWarV230?.measures || world.tradeWarV230?.activeMeasures || [];
+    const twLvl = twMeasures.some((m) => m && m.status !== 'EXPIRED' && !m.expired && (m.level || 0) >= 3 && (((m.imposerId || m.actorId) === buyer.id && m.targetId === seller.id) || ((m.imposerId || m.actorId) === seller.id && m.targetId === buyer.id)));
+    if (twLvl) {
+      return { ok: false, reason: 'ติดมาตรการสงครามการค้าระดับสูง ไม่สามารถซื้อขายอาวุธได้' };
+    }
 
     const sellerNodes = Object.values(world.cities).filter((c) => c.stateId === seller.id);
     const buyerCamps = Object.values(world.camps).filter((c) => c.stateId === buyer.id);
@@ -5039,6 +5186,14 @@
     const fromNode = sellerNodes[0] || { id: seller.id, name: seller.name, x: seller.mapCenter.x, y: seller.mapCenter.y };
     const toNode = buyerCamps[0] || buyerCities[0];
     if (!toNode) return { ok: false, reason: 'ไม่พบฐานทัพปลายทางของผู้ซื้อ' };
+
+    if (buyer.treasuryB < pkg.costB) {
+      return { ok: false, reason: `งบคงคลังของ ${buyer.shortName} ($${buyer.treasuryB}B) ไม่พอสำหรับสัญญาซื้ออาวุธ ($${pkg.costB}B)` };
+    }
+
+    buyer.treasuryB = +(buyer.treasuryB - pkg.costB).toFixed(1);
+    seller.treasuryB = +(seller.treasuryB + pkg.costB * 0.65).toFixed(1);
+    buyer.strategicResources.lastArmsDealTick = world.tick;
 
     const defMin = buyer.positions.DEFENSE_MINISTER ? world.npcs[buyer.positions.DEFENSE_MINISTER] : null;
     const cmdName = defMin ? defMin.name : `กห. ${buyer.shortName}`;
@@ -5164,21 +5319,24 @@
         ensureStateStrategicResources(world, st);
         const sr = st.strategicResources;
 
-        // A. Check if any hostile/enemy Carrier Strike Group is blockading this state's coast
-        const enemyCarriers = Object.values(world.carriers).filter((csg) => {
+        // A. Check if an enemy Carrier Strike Group at War is blockading this state's coast
+        const hasCoastalPort =
+          Object.values(world.cities || {}).some((c) => c && c.stateId === st.id && (c.isPort || (c.portLevel || 0) > 0 || (c.facilities && c.facilities.ports > 0))) ||
+          Object.values(world.camps || {}).some((cp) => cp && cp.stateId === st.id && cp.type === 'naval_base');
+        const enemyCarriers = hasCoastalPort ? Object.values(world.carriers).filter((csg) => {
           if (csg.stateId === st.id) return false;
           const rel = st.relations[csg.stateId]?.status;
-          if (rel !== 'War' && rel !== 'Hostile') return false;
+          if (rel !== 'War') return false;
           const dist = Math.hypot(csg.x - st.mapCenter.x, csg.y - st.mapCenter.y);
           return dist <= csg.combatRadius * 1.35;
-        });
+        }) : [];
 
         if (enemyCarriers.length > 0) {
           const blockader = enemyCarriers[0];
           sr.blockadedBy = blockader.stateId;
           sr.oil = Math.max(15, sr.oil - 4);
           sr.semiconductors = Math.max(15, sr.semiconductors - 5);
-          st.gdpB = Math.max(120, +(st.gdpB * 0.992).toFixed(1));
+          st.gdpB = Math.max(5, +(st.gdpB * 0.992).toFixed(1));
           if (world.tick % 60 === 0) {
             addChronicle(
               world,
@@ -5190,7 +5348,7 @@
         } else {
           sr.blockadedBy = null;
           // Natural recovery / trade replenishment
-          const prof = STRATEGIC_RESOURCE_PROFILES[st.id] || { oil: 60, semiconductors: 60, rareEarths: 60, foodGrain: 75 };
+          const prof = st.resourceProfile || STRATEGIC_RESOURCE_PROFILES[st.id] || { oil: 60, semiconductors: 60, rareEarths: 60, foodGrain: 75 };
           sr.oil = Math.min(100, Math.round(sr.oil * 0.8 + prof.oil * 0.2));
           sr.semiconductors = Math.min(100, Math.round(sr.semiconductors * 0.8 + prof.semiconductors * 0.2));
         }
@@ -6632,12 +6790,22 @@
 
     const potA = calculateStateCombatPotential(world, stA.id);
     const potB = calculateStateCombatPotential(world, stB.id);
+    const atkCoalMult = war.attackerCoalitionCommand?.combatMultiplier || 1;
+    const defCoalMult = war.defenderCoalitionCommand?.combatMultiplier || 1;
+    const atkCoalBonus = war.attackerCoalitionCommand && (war.attackerCoalitionCommand.participatingStates?.length || 0) > 1
+      ? Math.max(0, (war.attackerCoalitionCommand.totalCoalitionPower || potA.totalPower) - potA.totalPower) * 0.25
+      : 0;
+    const defCoalBonus = war.defenderCoalitionCommand && (war.defenderCoalitionCommand.participatingStates?.length || 0) > 1
+      ? Math.max(0, (war.defenderCoalitionCommand.totalCoalitionPower || potB.totalPower) - potB.totalPower) * 0.25
+      : 0;
 
     const durationHours = rng.int(8, 42);
     const airSortiesA = Math.max(6, Math.min(85, Math.round((potA.aircraft || 20) * 0.45)));
     const airSortiesB = Math.max(4, Math.min(75, Math.round((potB.aircraft || 18) * 0.40)));
 
-    const forceRatio = (potA.totalPower + rng.int(-150, 200)) / Math.max(200, potB.totalPower);
+    const effPowerA = (potA.totalPower + atkCoalBonus) * atkCoalMult;
+    const effPowerB = (potB.totalPower + defCoalBonus) * defCoalMult;
+    const forceRatio = (effPowerA + rng.int(-150, 200)) / Math.max(200, effPowerB);
     const attackerWon = forceRatio >= 1.03;
     const isBreakthrough = forceRatio >= 1.25;
 
@@ -6652,15 +6820,28 @@
     const missingB = rng.int(25, 140);
     const capturedB = attackerWon ? rng.int(65, 320) : rng.int(10, 45);
 
-    const tanksDestroyedA = rng.int(4, attackerWon ? 18 : 34);
-    const vehiclesDestroyedA = rng.int(8, attackerWon ? 28 : 52);
-    const aircraftLostA = rng.int(0, attackerWon ? 3 : 7);
+    const tanksDestroyedA = deductStateEquipment(world, stA.id, 'tanks', rng.int(4, attackerWon ? 18 : 34), campA);
+    const vehiclesDestroyedA = deductStateEquipment(world, stA.id, 'apcs', rng.int(8, attackerWon ? 28 : 52), campA);
+    const aircraftLostA = deductStateEquipment(world, stA.id, 'aircraft', rng.int(0, attackerWon ? 3 : 7), campA);
     const shipsDamagedA = csgB ? rng.int(0, 1) : 0;
 
-    const tanksDestroyedB = rng.int(6, attackerWon ? 38 : 19);
-    const vehiclesDestroyedB = rng.int(12, attackerWon ? 64 : 30);
-    const aircraftLostB = rng.int(1, attackerWon ? 8 : 4);
+    const tanksDestroyedB = deductStateEquipment(world, stB.id, 'tanks', rng.int(6, attackerWon ? 38 : 19), campB);
+    const vehiclesDestroyedB = deductStateEquipment(world, stB.id, 'apcs', rng.int(12, attackerWon ? 64 : 30), campB);
+    const aircraftLostB = deductStateEquipment(world, stB.id, 'aircraft', rng.int(1, attackerWon ? 8 : 4), campB);
     const shipsDamagedB = csgA ? rng.int(0, 2) : 0;
+
+    const manpowerLossA = kiaA + capturedA + Math.round(missingA * 0.5);
+    const manpowerLossB = kiaB + capturedB + Math.round(missingB * 0.5);
+    if (campA) campA.troops = Math.max(0, finiteNum(campA.troops, 0) - manpowerLossA);
+    if (campB) campB.troops = Math.max(0, finiteNum(campB.troops, 0) - manpowerLossB);
+    if (unitA) {
+      unitA.personnel = Math.max(0, finiteNum(unitA.personnel ?? unitA.troops, 0) - Math.round(manpowerLossA * 0.6));
+      unitA.troops = unitA.personnel;
+    }
+    if (unitB) {
+      unitB.personnel = Math.max(0, finiteNum(unitB.personnel ?? unitB.troops, 0) - Math.round(manpowerLossB * 0.6));
+      unitB.troops = unitB.personnel;
+    }
 
     const ammoConsumedA = rng.int(240, 620);
     const fuelConsumedA = rng.int(280, 690);
@@ -6669,12 +6850,12 @@
 
     // Deduct real ammo/fuel & apply fatigue/experience to armies and camps
     if (campA) {
-      campA.supplies.ammo = Math.max(100, campA.supplies.ammo - ammoConsumedA);
-      campA.supplies.fuel = Math.max(100, campA.supplies.fuel - fuelConsumedA);
+      campA.supplies.ammo = Math.max(0, finiteNum(campA.supplies.ammo, 0) - ammoConsumedA);
+      campA.supplies.fuel = Math.max(0, finiteNum(campA.supplies.fuel, 0) - fuelConsumedA);
     }
     if (campB) {
-      campB.supplies.ammo = Math.max(100, campB.supplies.ammo - ammoConsumedB);
-      campB.supplies.fuel = Math.max(100, campB.supplies.fuel - fuelConsumedB);
+      campB.supplies.ammo = Math.max(0, finiteNum(campB.supplies.ammo, 0) - ammoConsumedB);
+      campB.supplies.fuel = Math.max(0, finiteNum(campB.supplies.fuel, 0) - fuelConsumedB);
     }
 
     let territoryChange = 'แนวรบคงที่ (No Territorial Change)';
@@ -7233,12 +7414,21 @@
     const rng = new SeededRNG(world.seed + world.tick * 31 + hashStr(cityId));
 
     // gdp / loot transfer
+    const liberating = city.originalOwnerId === conquerorId;
     if (prev) {
       const total = Math.max(1, stateCities(world, prevId).length);
       const share = 1 / total;
       const moved = rnd1(prev.gdpB * share * 0.7);
       prev.gdpB = rnd1(Math.max(5, prev.gdpB - moved));
-      conq.gdpB = rnd1(conq.gdpB + moved * 0.5);
+      if (liberating && city.occupiedPotentialGdpB > 0) {
+        const recovered = Math.min(city.occupiedPotentialGdpB, rnd1(moved * 0.85));
+        conq.gdpB = rnd1(conq.gdpB + recovered);
+        city.occupiedPotentialGdpB = 0;
+      } else {
+        const gain = rnd1(moved * 0.5);
+        conq.gdpB = rnd1(conq.gdpB + gain);
+        city.occupiedPotentialGdpB = gain;
+      }
       const loot = rnd1(prev.treasuryB * 0.04);
       prev.treasuryB = rnd1(prev.treasuryB - loot);
       conq.treasuryB = rnd1(conq.treasuryB + loot);
@@ -7254,7 +7444,6 @@
       city.governorId = null;
     }
 
-    const liberating = city.originalOwnerId === conquerorId;
     city.stateId = conquerorId;
     city.currentOwnerId = conquerorId;
     city.isFrontline = false;
@@ -7921,7 +8110,7 @@
   // WAR EXHAUSTION, MULTI-TIER SURRENDER, REPARATIONS, VASSALS
   // -------------------------------------------------------------------------
   function getWarsOf(world, stateId) {
-    return (world.wars || []).filter((w) => w.status === 'War' && (w.attackerId === stateId || w.defenderId === stateId));
+    return (world.wars || []).filter((w) => isActiveWar(w) && (w.attackerId === stateId || w.defenderId === stateId));
   }
 
   function runWarExhaustionTick(world) {
@@ -7975,7 +8164,10 @@
       sb.warExhaustion = rnd1(Math.max(0, sb.warExhaustion - 25));
     }
     Object.values(world.fieldArmies).forEach((f) => {
-      if (f.warId === war.id) delete world.fieldArmies[f.id];
+      if (f.warId === war.id) {
+        returnFieldArmyTroopsToCamp(world, f);
+        delete world.fieldArmies[f.id];
+      }
     });
   }
 
@@ -8003,7 +8195,7 @@
 
   function evaluateWarCapitulations(world, rng) {
     (world.wars || []).slice().forEach((war) => {
-      if (war.status !== 'War') return;
+      if (!isActiveWar(war)) return;
       const A = world.states[war.attackerId];
       const D = world.states[war.defenderId];
       if (!A || !D) return;
@@ -8095,12 +8287,15 @@
   // -------------------------------------------------------------------------
   function ensureFieldArmiesForWars(world) {
     ensureTrackers(world);
-    const warIds = new Set((world.wars || []).filter((w) => w.status === 'War').map((w) => w.id));
+    const warIds = new Set((world.wars || []).filter((w) => isActiveWar(w)).map((w) => w.id));
     Object.values(world.fieldArmies).forEach((f) => {
-      if (!warIds.has(f.warId) || !world.states[f.stateId]) delete world.fieldArmies[f.id];
+      if (!warIds.has(f.warId) || !world.states[f.stateId]) {
+        returnFieldArmyTroopsToCamp(world, f);
+        delete world.fieldArmies[f.id];
+      }
     });
     (world.wars || []).forEach((war) => {
-      if (war.status !== 'War') return;
+      if (!isActiveWar(war)) return;
       [war.attackerId, war.defenderId].forEach((sid) => {
         const st = world.states[sid];
         if (!st || st.isExiled) return;
@@ -8112,8 +8307,25 @@
         const ex = enemy && enemy.mapCenter ? enemy.mapCenter.x : 500;
         const ey = enemy && enemy.mapCenter ? enemy.mapCenter.y : 260;
         const home = camps.slice().sort((a, b) => Math.hypot(a.x - ex, a.y - ey) - Math.hypot(b.x - ex, b.y - ey))[0];
-        const totalTroops = camps.reduce((s, c) => s + (c.troops || 0), 0);
-        const troops = Math.round(clamp(totalTroops * 0.3, 8000, 45000));
+        const totalTroops = camps.reduce((s, c) => s + Math.max(0, finiteNum(c.troops, 0)), 0);
+        const available = camps.reduce((s, c) => s + Math.max(0, finiteNum(c.troops, 0) - 500), 0);
+        const targetDraw = Math.min(available, Math.round(clamp(totalTroops * 0.3, Math.min(available, 8000), 45000)));
+        let drawn = 0;
+        if (targetDraw > 0 && available > 0) {
+          for (let i = 0; i < camps.length && drawn < targetDraw; i++) {
+            const c = camps[i];
+            const spare = Math.max(0, finiteNum(c.troops, 0) - 500);
+            if (spare <= 0) continue;
+            const take = i === camps.length - 1
+              ? Math.min(spare, targetDraw - drawn)
+              : Math.min(spare, Math.round(targetDraw * (spare / available)));
+            if (take > 0) {
+              c.troops -= take;
+              drawn += take;
+            }
+          }
+        }
+        const troops = drawn;
         const sx = home ? home.x : st.mapCenter ? st.mapCenter.x : 500;
         const sy = home ? home.y : st.mapCenter ? st.mapCenter.y : 260;
         world.fieldArmies[id] = {
@@ -8129,7 +8341,8 @@
     Object.values(world.fieldArmies).forEach((f) => {
       const war = (world.wars || []).find((w) => w.id === f.warId);
       const st = world.states[f.stateId];
-      if (!war || !st) {
+      if (!war || !isActiveWar(war) || !st) {
+        returnFieldArmyTroopsToCamp(world, f);
         delete world.fieldArmies[f.id];
         return;
       }
@@ -8154,15 +8367,21 @@
           const step = Math.min(d - 8, 3);
           f.x = rnd1(f.x + (dx / d) * step);
           f.y = rnd1(f.y + (dy / d) * step);
-          f.supplyPct = clamp(f.supplyPct - 0.12, 25, 100);
+          f.supplyPct = clamp(f.supplyPct - 0.12, 0, 100);
         } else {
-          f.supplyPct = clamp(f.supplyPct - 0.05, 25, 100);
+          f.supplyPct = clamp(f.supplyPct - 0.05, 0, 100);
           f.mission += ' (ประชิดเมืองแล้ว)';
         }
       }
       const camp = f.homeCampId ? world.camps[f.homeCampId] : null;
-      if (camp && world.tick % 10 === 0) f.supplyPct = clamp(f.supplyPct + Math.min(8, (camp.daysOfSupply || 20) / 5), 25, 100);
-      f.troops = Math.round(Math.min(f.initialTroops, f.troops + (world.tick % 5 === 0 ? 40 : 0)));
+      if (camp && world.tick % 10 === 0) f.supplyPct = clamp(f.supplyPct + Math.min(8, (camp.daysOfSupply || 20) / 5), 0, 100);
+      if (camp && camp.stateId === f.stateId && world.tick % 5 === 0 && f.troops < f.initialTroops) {
+        const draw = Math.min(40, f.initialTroops - f.troops, Math.max(0, finiteNum(camp.troops, 0) - 500));
+        if (draw > 0) {
+          camp.troops -= draw;
+          f.troops += draw;
+        }
+      }
     });
   }
 
@@ -8179,8 +8398,8 @@
     D.warExhaustion = rnd1(clamp(D.warExhaustion + 0.35 + kiaD / 2800 + (attackerWon ? 0.6 : 0), 0, 100));
     const faA = world.fieldArmies[`FA_${war.id}_${A.id}`];
     const faD = world.fieldArmies[`FA_${war.id}_${D.id}`];
-    if (faA) faA.troops = Math.max(2000, faA.troops - Math.round(kiaA * 1.6));
-    if (faD) faD.troops = Math.max(2000, faD.troops - Math.round(kiaD * 1.6));
+    if (faA) faA.troops = Math.max(0, faA.troops - Math.round(kiaA * 1.6));
+    if (faD) faD.troops = Math.max(0, faD.troops - Math.round(kiaD * 1.6));
     const bc = battle.locationCityId && world.cities[battle.locationCityId];
     if (bc && attackerWon && bc.stateId === D.id) {
       bc.isFrontline = true;
@@ -8191,7 +8410,7 @@
   // defender counter-offensive: liberate lost cities first, then raid attacker's border cities
   function runCounterOffensives(world, rng) {
     (world.wars || []).slice().forEach((war) => {
-      if (war.status !== 'War') return;
+      if (!isActiveWar(war)) return;
       const A = world.states[war.attackerId];
       const D = world.states[war.defenderId];
       if (!A || !D || !war.fronts || war.fronts.length === 0) return;
@@ -10825,8 +11044,21 @@
           const routeEff = ((linkedCity.rail || 3) * 0.1 + (linkedCity.roadConnectivity || 80) * 0.008) * (1 - (st.logisticsInterdictionPct || 0) / 100) * logBudgetMult;
           const addFuel = Math.round(45 * routeEff);
           const addAmmo = Math.round(40 * routeEff);
-          cp.supplies.fuel = Math.min(cp.fuelStorage || 5000, (cp.supplies.fuel || 0) + addFuel);
-          cp.supplies.ammo = Math.min(cp.weaponsStorage || 4500, (cp.supplies.ammo || 0) + addAmmo);
+          cp.supplies.fuel = Math.min(cp.fuelStorage || 5000, finiteNum(cp.supplies.fuel, 0) + addFuel);
+          cp.supplies.ammo = Math.min(cp.weaponsStorage || 4500, finiteNum(cp.supplies.ammo, 0) + addAmmo);
+        }
+        recomputeBaseCapacityPenalty(cp);
+      });
+      Object.values(world.militaryUnits || {}).forEach((u) => {
+        if (!u || u.stateId !== st.id) return;
+        const cp = u.campId ? world.camps[u.campId] : camps[0];
+        if (cp && cp.supplies) {
+          u.fuel = clamp(Math.round((finiteNum(cp.supplies.fuel, 0) / 2200) * 100), 0, 100);
+          u.ammunition = clamp(Math.round((finiteNum(cp.supplies.ammo, 0) / 2000) * 100), 0, 100);
+          u.supply = clamp(Math.round((u.fuel + u.ammunition) * 0.5), 0, 100);
+        }
+        if (typeof recalculateUnitCombatPowerV200 === 'function') {
+          recalculateUnitCombatPowerV200(world, u);
         }
       });
 
@@ -10861,6 +11093,7 @@
 
   // Logistics Interdiction Operation (Section 37: Air attack, Naval blockade, Port/Rail/Bridge destruction, Cyber disruption, Sabotage)
   function executeLogisticsInterdiction(world, attackerStateId, targetStateId, method = 'air_interdiction') {
+    if (attackerStateId === targetStateId) return { ok: false, reason: 'ไม่สามารถตัดสายส่งกำลังบำรุงประเทศตนเองได้' };
     const atk = world.states[attackerStateId];
     const def = world.states[targetStateId];
     if (!atk || !def) return { ok: false, reason: 'ไม่พบรัฐผู้โจมตีหรือเป้าหมาย' };
@@ -10878,9 +11111,10 @@
 
     const defCamps = Object.values(world.camps).filter((c) => c.stateId === def.id);
     defCamps.forEach((cp) => {
-      cp.supplies.fuel = Math.max(150, Math.round(cp.supplies.fuel * 0.88));
-      cp.supplies.ammo = Math.max(150, Math.round(cp.supplies.ammo * 0.90));
-      cp.daysOfSupply = Math.max(3, (cp.daysOfSupply || 20) - 4);
+      if (!cp.supplies) return;
+      cp.supplies.fuel = Math.max(0, Math.round(finiteNum(cp.supplies.fuel, 0) * 0.88));
+      cp.supplies.ammo = Math.max(0, Math.round(finiteNum(cp.supplies.ammo, 0) * 0.90));
+      cp.daysOfSupply = Math.max(0, (cp.daysOfSupply || 0) - 4);
     });
 
     const narrative = `💥🚂 [ปฏิบัติการตัดสายส่งกำลังบำรุง — Logistics Interdiction] ${atk.name} เปิดปฏิบัติการ${label}ต่อ ${def.name} ส่งผลให้ประสิทธิภาพสายส่งกำลังบำรุงของ ${def.shortName} ลดลง -${hitPct}% และคลังเชื้อเพลิง/กระสุนแนวหน้าลดฮวบ!`;
@@ -12664,29 +12898,8 @@
       if (cp.maintenance === undefined) cp.maintenance = cp.maintenanceCapacity || 90;
       if (cp.strategicImportance === undefined) cp.strategicImportance = cp.type === 'missile_base' || cp.type === 'naval_base' || cp.type === 'airbase' ? 92 : 82;
 
-      // Check over-capacity penalty (Section 23: readiness ↓, maintenance efficiency ↓, vulnerability ↑)
-      let currentLoad = cp.troops || 15000;
-      let maxCap = cp.capacity || 35000;
-      if (cp.type === 'airbase') {
-        currentLoad = sumCategory(cp.equipment, 'aircraft');
-        maxCap = cp.aircraftCapacity || 96;
-      } else if (cp.type === 'naval_base') {
-        currentLoad = sumCategory(cp.equipment, 'ships');
-        maxCap = cp.berthCapacity || 28;
-      }
-
-      if (currentLoad > maxCap) {
-        const overRatio = (currentLoad - maxCap) / Math.max(1, maxCap);
-        const pen = clamp(Math.round(overRatio * 35), 4, 30);
-        cp.overCapacityPenalty = pen;
-        cp.readiness = clamp((cp.readiness || 90) - Math.round(pen * 0.4), 25, 100);
-        cp.maintenanceEfficiency = clamp((cp.maintenanceCapacity || 90) - pen, 25, 100);
-        cp.vulnerability = clamp(25 + pen * 1.5, 10, 95);
-      } else {
-        cp.overCapacityPenalty = 0;
-        cp.maintenanceEfficiency = cp.maintenanceCapacity || 90;
-        cp.vulnerability = 18;
-      }
+      // Check over-capacity penalty (Section 23: stateless non-compounding readiness/maintenance/vulnerability)
+      recomputeBaseCapacityPenalty(cp);
     });
 
     // 4. Enrich Active Wars & Fronts with Warfare 2.0 fields (Sections 17, 18, 24, 25)
@@ -12707,21 +12920,30 @@
     const cmdIntel = cmd ? (cmd.intelligenceAbility || 60) : 60;
     const cmdComp = cmd ? (cmd.competence || 65) : 60;
 
-    const commanderMult = clamp(
-      0.75 + (cmdMil / 100) * 0.25 + (cmdLog / 100) * 0.12 + (cmdMorale / 100) * 0.10 + (cmdIntel / 100) * 0.08 - (cmdComp < 45 ? 0.15 : 0),
-      0.60,
-      1.40
-    );
+    const commanderMult = cmd
+      ? clamp(
+          0.75 + (cmdMil / 100) * 0.25 + (cmdLog / 100) * 0.12 + (cmdMorale / 100) * 0.10 + (cmdIntel / 100) * 0.08 - (cmdComp < 45 ? 0.15 : 0),
+          0.60,
+          1.40
+        )
+      : 0.85;
 
-    // Section 19: Supply Shortage Penalties
-    const supAvg = ((u.supply ?? 85) + (u.ammunition ?? 85) + (u.fuel ?? 85)) / 3;
+    // Section 19: Non-Compounding Supply Shortage Penalties
+    if (u.baseReadiness === undefined) u.baseReadiness = u.readiness || 85;
+    if (u.baseMobility === undefined) u.baseMobility = u.mobility || 80;
+    if (u.baseMorale === undefined) u.baseMorale = u.morale || 80;
+
+    const supAvg = (finiteNum(u.supply, 85) + finiteNum(u.ammunition, 85) + finiteNum(u.fuel, 85)) / 3;
     if (supAvg < 55) {
       const shortage = (55 - supAvg) * 0.25;
-      u.readiness = clamp(Math.round((u.readiness || 85) - shortage), 15, 100);
-      u.mobility = clamp(Math.round((u.mobility || 80) - shortage * 1.1), 15, 100);
-      u.morale = clamp(Math.round((u.morale || 80) - shortage * 0.9), 15, 100);
+      u.readiness = clamp(Math.round(u.baseReadiness - shortage), 15, 100);
+      u.mobility = clamp(Math.round(u.baseMobility - shortage * 1.1), 15, 100);
+      u.morale = clamp(Math.round(u.baseMorale - shortage * 0.9), 15, 100);
       u.attritionRatePct = rnd1(clamp((55 - supAvg) * 0.18, 0.5, 12));
     } else {
+      u.readiness = u.baseReadiness;
+      u.mobility = u.baseMobility;
+      u.morale = u.baseMorale;
       u.attritionRatePct = 0.2;
     }
 
@@ -15261,7 +15483,7 @@
         const isPrimary = stId === s.primaryId;
         const share = isPrimary ? 1.0 : 0.28;
         const prev = memberContributions[stId] || {};
-        const troopsCommitted = prev.troopsCommitted || Math.round((pot.totalTroops || 35000) * share);
+        const troopsCommitted = prev.troopsCommitted || Math.round((pot.troops || 35000) * share);
         const powerCommitted = Math.round((pot.totalPower || 2000) * share) + (prev.extraPower || 0);
         const financialAidB = prev.financialAidB !== undefined ? prev.financialAidB : (isPrimary ? rnd1(st.treasuryB * 0.12) : rnd1(Math.min(25, st.treasuryB * 0.05)));
         const unitsAssigned = Object.values(world.militaryUnits || {}).filter((u) => u.stateId === stId).slice(0, isPrimary ? 4 : 1).map((u) => u.id);
@@ -15335,12 +15557,14 @@
       fr.supremeAttackerCommanderId = atkCmd ? atkCmd.supremeCommanderId : null;
       fr.supremeDefenderCommanderId = defCmd ? defCmd.supremeCommanderId : null;
       if (atkCmd && atkCmd.participatingStates.length > 1) {
+        if (fr.baseAttackerPower === undefined) fr.baseAttackerPower = fr.attackerPower || 1200;
         const allyBonusA = Math.round((atkCmd.totalCoalitionPower - (war.attackerPotential?.totalPower || 2000)) * 0.25);
-        fr.attackerPower = Math.max(250, Math.round((fr.attackerPower || 1200) + Math.max(0, allyBonusA)));
+        fr.attackerPower = Math.max(250, Math.round((fr.baseAttackerPower + Math.max(0, allyBonusA)) * (atkCmd.combatMultiplier || 1)));
       }
       if (defCmd && defCmd.participatingStates.length > 1) {
+        if (fr.baseDefenderPower === undefined) fr.baseDefenderPower = fr.defenderPower || 1200;
         const allyBonusD = Math.round((defCmd.totalCoalitionPower - (war.defenderPotential?.totalPower || 2000)) * 0.25);
-        fr.defenderPower = Math.max(250, Math.round((fr.defenderPower || 1200) + Math.max(0, allyBonusD)));
+        fr.defenderPower = Math.max(250, Math.round((fr.baseDefenderPower + Math.max(0, allyBonusD)) * (defCmd.combatMultiplier || 1)));
       }
     });
 
@@ -15351,6 +15575,7 @@
     if (!world) return;
     if (!world.theaterCommands) world.theaterCommands = {};
     (world.wars || []).forEach((w) => {
+      if (!isActiveWar(w)) return;
       if (!w.id) w.id = `WAR_${w.attackerId}_${w.defenderId}_${w.startTick || 0}`;
       createOrUpdateCoalitionTheaterCommandV210(world, w);
     });
@@ -15398,35 +15623,59 @@
       ? (world.wars || []).find((w) => w.id === warId)
       : (world.wars || []).find((w) => w.attackerId === recipientBelligerentId || w.defenderId === recipientBelligerentId);
 
+    const allyCamp = Object.values(world.camps).find((c) => c.stateId === allyStateId);
     const recCamp = Object.values(world.camps).find((c) => c.stateId === recipientBelligerentId);
     let msg = '';
     let troopsAdded = 0;
     let moneyAddedB = 0;
 
     if (packageType === 'troops_brigade') {
-      troopsAdded = 6500;
-      if (recCamp) {
-        recCamp.troops = (recCamp.troops || 15000) + troopsAdded;
-        recCamp.supplies.ammo = (recCamp.supplies.ammo || 1500) + 900;
-        recCamp.supplies.fuel = (recCamp.supplies.fuel || 1500) + 900;
-        recCamp.equipment.tanks[ally.primaryTank || 'Leopard2A7'] = (recCamp.equipment.tanks[ally.primaryTank || 'Leopard2A7'] || 0) + 28;
+      const availTroops = allyCamp ? Math.max(0, finiteNum(allyCamp.troops, 0) - 1000) : 0;
+      troopsAdded = Math.min(6500, availTroops);
+      const ammoSent = allyCamp ? Math.min(900, Math.max(0, finiteNum(allyCamp.supplies?.ammo, 0))) : 0;
+      const fuelSent = allyCamp ? Math.min(900, Math.max(0, finiteNum(allyCamp.supplies?.fuel, 0))) : 0;
+      const tankModel = ally.primaryTank || 'Leopard2A7';
+      const availTanks = allyCamp?.equipment?.tanks ? Math.max(0, finiteNum(allyCamp.equipment.tanks[tankModel], 0)) : 0;
+      const tanksSent = Math.min(28, availTanks);
+      if (allyCamp) {
+        allyCamp.troops = Math.max(0, finiteNum(allyCamp.troops, 0) - troopsAdded);
+        if (allyCamp.supplies) {
+          allyCamp.supplies.ammo = Math.max(0, finiteNum(allyCamp.supplies.ammo, 0) - ammoSent);
+          allyCamp.supplies.fuel = Math.max(0, finiteNum(allyCamp.supplies.fuel, 0) - fuelSent);
+        }
+        if (tanksSent > 0) allyCamp.equipment.tanks[tankModel] -= tanksSent;
       }
-      msg = `🪖🤝 [ส่งกองกำลังผสมพหุชาติ Expeditionary Force] ${shortNameTh(ally)} ส่งกองพลน้อยอาสาสมัคร ${troopsAdded.toLocaleString()} นาย พร้อมรถถัง 28 คันและเสบียง เข้าสมทบสมรภูมิของ ${shortNameTh(rec)}!`;
+      if (recCamp) {
+        recCamp.troops = finiteNum(recCamp.troops, 0) + troopsAdded;
+        recCamp.supplies.ammo = finiteNum(recCamp.supplies.ammo, 0) + ammoSent;
+        recCamp.supplies.fuel = finiteNum(recCamp.supplies.fuel, 0) + fuelSent;
+        if (tanksSent > 0) recCamp.equipment.tanks[tankModel] = (recCamp.equipment.tanks[tankModel] || 0) + tanksSent;
+      }
+      msg = `🪖🤝 [ส่งกองกำลังผสมพหุชาติ Expeditionary Force] ${shortNameTh(ally)} ส่งกองพลน้อยอาสาสมัคร ${troopsAdded.toLocaleString()} นาย พร้อมรถถัง ${tanksSent} คันและเสบียง เข้าสมทบสมรภูมิของ ${shortNameTh(rec)}!`;
     } else if (packageType === 'financial_war_chest') {
-      moneyAddedB = Math.min(20, Math.max(5, Math.round(ally.treasuryB * 0.08)));
-      ally.treasuryB = rnd1(Math.max(10, ally.treasuryB - moneyAddedB));
+      const desired = Math.min(20, Math.max(5, Math.round(ally.treasuryB * 0.08)));
+      moneyAddedB = Math.min(Math.max(0, rnd1(ally.treasuryB - 10)), desired);
+      ally.treasuryB = rnd1(ally.treasuryB - moneyAddedB);
       rec.treasuryB = rnd1(rec.treasuryB + moneyAddedB);
       msg = `💸🛡️ [ส่งเงินอุดหนุนสงครามพันธมิตร] ${shortNameTh(ally)} โอนงบประมาณฉุกเฉิน $${moneyAddedB}B เข้าคลังสงครามของ ${shortNameTh(rec)} (คลังของ ${rec.shortName} เพิ่มเป็น $${rec.treasuryB}B)`;
     } else {
-      troopsAdded = 3500;
-      moneyAddedB = 10;
-      ally.treasuryB = rnd1(Math.max(10, ally.treasuryB - moneyAddedB));
+      const availTroops = allyCamp ? Math.max(0, finiteNum(allyCamp.troops, 0) - 1000) : 0;
+      troopsAdded = Math.min(3500, availTroops);
+      moneyAddedB = Math.min(Math.max(0, rnd1(ally.treasuryB - 10)), 10);
+      const samModel = ally.primarySAM || 'Patriot_PAC3';
+      const availSam = allyCamp?.equipment?.airDefense ? Math.max(0, finiteNum(allyCamp.equipment.airDefense[samModel], 0)) : 0;
+      const samSent = Math.min(12, availSam);
+      ally.treasuryB = rnd1(ally.treasuryB - moneyAddedB);
       rec.treasuryB = rnd1(rec.treasuryB + moneyAddedB);
-      if (recCamp) {
-        recCamp.troops = (recCamp.troops || 15000) + troopsAdded;
-        recCamp.equipment.airDefense[ally.primarySAM || 'Patriot_PAC3'] = (recCamp.equipment.airDefense[ally.primarySAM || 'Patriot_PAC3'] || 0) + 12;
+      if (allyCamp) {
+        allyCamp.troops = Math.max(0, finiteNum(allyCamp.troops, 0) - troopsAdded);
+        if (samSent > 0) allyCamp.equipment.airDefense[samModel] -= samSent;
       }
-      msg = `📦✈️ [ส่งอาวุธป้องกันภัยทางอากาศและกำลังพลสมทบ] ${shortNameTh(ally)} ส่งระบบ SAM 12 แท่นยิง กำลังพล ${troopsAdded.toLocaleString()} นาย และงบ $${moneyAddedB}B ช่วยเหลือ ${shortNameTh(rec)}!`;
+      if (recCamp) {
+        recCamp.troops = finiteNum(recCamp.troops, 0) + troopsAdded;
+        if (samSent > 0) recCamp.equipment.airDefense[samModel] = (recCamp.equipment.airDefense[samModel] || 0) + samSent;
+      }
+      msg = `📦✈️ [ส่งอาวุธป้องกันภัยทางอากาศและกำลังพลสมทบ] ${shortNameTh(ally)} ส่งระบบ SAM ${samSent} แท่นยิง กำลังพล ${troopsAdded.toLocaleString()} นาย และงบ $${moneyAddedB}B ช่วยเหลือ ${shortNameTh(rec)}!`;
     }
 
     if (war) {
@@ -29403,9 +29652,9 @@
         }
         Object.values(world.camps || {}).forEach((cp) => {
           if (cp && cp.stateId === st.id && cp.supplies) {
-            cp.supplies.fuel = Math.max(50, Math.round((cp.supplies.fuel || 1000) * 0.99));
-            cp.supplies.ammo = Math.max(50, Math.round((cp.supplies.ammo || 1000) * 0.99));
-            cp.supplies.rations = Math.max(50, Math.round((cp.supplies.rations || 1000) * 0.99));
+            cp.supplies.fuel = Math.max(0, Math.round(finiteNum(cp.supplies.fuel, 0) * 0.99));
+            cp.supplies.ammo = Math.max(0, Math.round(finiteNum(cp.supplies.ammo, 0) * 0.99));
+            cp.supplies.rations = Math.max(0, Math.round(finiteNum(cp.supplies.rations, 0) * 0.99));
           }
         });
         st.logisticsDirty = true;
@@ -42443,7 +42692,7 @@
 
     const atWarIds = new Set();
     (world.wars || []).forEach((w) => {
-      if (w && w.status !== 'ended') {
+      if (isActiveWar(w)) {
         if (w.attackerId) atWarIds.add(w.attackerId);
         if (w.defenderId) atWarIds.add(w.defenderId);
       }
