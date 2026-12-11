@@ -441,8 +441,8 @@
   };
 
   const MAP_TH_CITY = {
-    CITY_US_DC: 'วอชิงตัน ดี.ซี.', CITY_US_SD: 'ซานดิเอโก', CITY_US_TX: 'ฮิวสตัน', CITY_EU_BR: 'ปารีส', CITY_EU_FR: 'แฟรงก์เฟิร์ต', CITY_EU_WA: 'วอร์ซอ',
-    CITY_RU_ek: 'เยคาเตรินบวร์ก', CITY_RU_VL: 'วลาดิวอสตอค', CITY_JP_YOK: 'โอซากา', CITY_IN_MB: 'มุมไบ', CITY_IN_BG: 'เบงกาลูรู', CITY_ME_RY: 'ริยาด', CITY_ME_DB: 'อาบูดาบี',
+    CITY_US_DC: 'วอชิงตัน ดี.ซี.', CITY_US_SD: 'ซานดิเอโก', CITY_US_TX: 'ฮิวสตัน', CITY_EU_BR: 'บรัสเซลส์', CITY_EU_FR: 'แฟรงก์เฟิร์ต', CITY_EU_WA: 'วอร์ซอ',
+    CITY_RU_ek: 'เยคาเตรินบวร์ก', CITY_RU_VL: 'วลาดิวอสตอค', CITY_JP_YOK: 'โยโกสุกะ', CITY_IN_MB: 'มุมไบ', CITY_IN_BG: 'เบงกาลูรู', CITY_ME_RY: 'ริยาด', CITY_ME_DB: 'อาบูดาบี',
     CITY_US_NY: 'นิวยอร์ก', CITY_US_LA: 'ลอสแอนเจลิส', CITY_US_CHI: 'ชิคาโก', CITY_US_SEA: 'ซีแอตเทิล', CITY_US_MIA: 'ไมอามี', CITY_US_DEN: 'เดนเวอร์', CITY_US_ATL: 'แอตแลนตา', CITY_US_HNL: 'โฮโนลูลู',
     CITY_EU_ROM: 'โรม', CITY_EU_MAD: 'มาดริด', CITY_EU_AMS: 'อัมสเตอร์ดัม', CITY_EU_STO: 'สตอกโฮล์ม', CITY_EU_VIE: 'เวียนนา', CITY_EU_ATH: 'เอเธนส์',
     CITY_RU_MUR: 'มูร์มันสค์', CITY_RU_ROS: 'รอสตอฟ', CITY_RU_KZN: 'คาซาน', CITY_JP_NGO: 'นาโกย่า', CITY_JP_FUK: 'ฟุกุโอกะ', CITY_JP_SAP: 'ซัปโปโร', CITY_JP_KRE: 'ฮิโรชิมา',
@@ -457,7 +457,7 @@
     AFB_TH_TAKHLI: 'กองบิน 4 ตาคลี', CAMP_US_BRAGG: 'ฟอร์ตลิเบอร์ตี', AFB_US_NELLIS: 'เนลลิส', CAMP_CN_EAST: 'ฐานทัพภาคตะวันออก', AFB_CN_SOUTH: 'ฐานบินไหหลำ',
     CAMP_EU_EAST: 'ฐานแนวรบตะวันออก', AFB_EU_RAMSTEIN: 'แรมสไตน์', CAMP_RU_WEST: 'ป้อมเขตตะวันตก', AFB_RU_ENGELS: 'เองเกลส์', CAMP_JP_NORTH: 'ชิโตเสะ', AFB_JP_KADENA: 'คาเดนะ',
     CAMP_IN_NORTH: 'ค่ายภาคเหนือ', AFB_IN_AMBALA: 'ฐานบินอินเดียใต้', CAMP_ME_CENTRAL: 'ค่ายคาบสมุทร', AFB_ME_DHAFR: 'อัลดาฟรา', CAMP_VN_MAIN: 'ฐานทัพเวียดนาม',
-    CAMP_ID_MAIN: 'ฐานทัพอินโดนีเซีย', CAMP_MM_MAIN: 'ฐานทัพเมียนมา', CAMP_SG_MAIN: 'ฐานทัพมาเลเซีย', CAMP_KR_MAIN: 'ฐานทัพเกาหลีใต้', CAMP_AU_MAIN: 'ฐานทัพออสเตรเลีย',
+    CAMP_ID_MAIN: 'ฐานทัพอินโดนีเซีย', CAMP_MM_MAIN: 'ฐานทัพเมียนมา', CAMP_SG_MAIN: 'ฐานทัพสิงคโปร์', CAMP_KR_MAIN: 'ฐานทัพเกาหลีใต้', CAMP_AU_MAIN: 'ฐานทัพออสเตรเลีย',
     CAMP_GB_MAIN: 'ฐานทัพอังกฤษ', CAMP_TR_MAIN: 'ฐานทัพตุรกี', CAMP_EG_MAIN: 'ฐานทัพอียิปต์', CAMP_BR_MAIN: 'ฐานทัพบราซิล'
   };
   if (Engine.MAP_TH_CITY_V170) Object.assign(MAP_TH_CITY, Engine.MAP_TH_CITY_V170);
@@ -533,7 +533,15 @@
   function isoHash(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; }
   function isTracked(uri) { return !!(world.trackedEntities && world.trackedEntities.indexOf(uri) >= 0); }
 
-  function cityGroupOf(c) { return c.originalOwnerId || c.stateId; }
+  function cityGroupOf(c) {
+    if (!c) return null;
+    if (c.geoGroupId && mapGeo.groupLand[c.geoGroupId]) return c.geoGroupId;
+    if (c.originalOwnerId && mapGeo.groupLand[c.originalOwnerId]) return c.originalOwnerId;
+    if (c.stateId && mapGeo.groupLand[c.stateId]) return c.stateId;
+    const p = cityDisp(c);
+    const hit = countryAt(p[0], p[1]);
+    return hit && hit.g ? hit.g : (c.geoGroupId || c.originalOwnerId || c.stateId);
+  }
   function cityDisp(c) {
     if (c.geo && c.geo.length === 2) return c.geo;
     const g = GEO.cityGeo[c.id];
@@ -653,7 +661,12 @@
   function buildTerritory() {
     const cities = Object.values(world.cities);
     let h = cities.length;
-    cities.forEach((c) => { h = (h * 31 + c.x * 7 + c.y * 13 + (c.geo ? c.geo[0] : 0)) | 0; });
+    cities.forEach((c) => {
+      const g = cityGroupOf(c);
+      let gh = 0;
+      for (let i = 0; i < (g || '').length; i++) gh = (gh * 31 + g.charCodeAt(i)) | 0;
+      h = (h * 31 + c.x * 7 + c.y * 13 + (c.geo ? c.geo[0] : 0) + gh) | 0;
+    });
     const sig = cities.length + ':' + h;
     if (MS.terr && MS.terrSig === sig) return MS.terr;
     const byGroup = {};
@@ -792,7 +805,7 @@
         const col = mixHex(cityBaseColor(c), LAND_DARK, 0.4);
         if (!fills[col]) fills[col] = new Path2D();
         fills[col].addPath(cell.path);
-        if (c.isOccupied && c.originalOwnerId !== c.stateId) T.hatch.push({ path: cell.path, color: stateColor(c.originalOwnerId) });
+        if (c.isOccupied && c.originalOwnerId !== c.stateId && world.states[c.originalOwnerId]) T.hatch.push({ path: cell.path, color: stateColor(c.originalOwnerId) });
       });
       T.fills = fills;
       const fr = new Path2D();
@@ -1556,6 +1569,7 @@
       const customName = document.getElementById('inpNewMapCityName')?.value?.trim() || `${st.shortName} New City #${(world.nextId % 89) + 10}`;
       const created = Engine.createCustomCity(world, { stateId: st.id, name: customName, x: coords.x, y: coords.y });
       created.geo = [Math.round(wp.x), Math.round(wp.y)];
+      created.geoGroupId = (country && country.g) ? country.g : st.id;
       uiState.addCityMode = false;
       document.getElementById('btnMapToggleAddCity')?.classList.remove('ring-2');
       MS.terrSig = '';
@@ -1832,9 +1846,9 @@
       <div class="text-[11px] text-slate-300">ประเทศผู้ครอบครองปัจจุบัน: <button data-open-state="${city.stateId}" class="text-sky-400 font-semibold">${occ ? occ.flag + ' ' + Engine.shortNameTh(occ) : '-'}</button>
         ${city.isOccupied && orig ? ` • ประเทศเจ้าของเดิม: <button data-open-state="${orig.id}" class="text-amber-300 font-semibold">${orig.flag} ${Engine.shortNameTh(orig)}${orig.isExiled ? ' (รัฐบาลพลัดถิ่น)' : ''}</button>` : ''}</div>
       ${city.isOccupied ? `<div class="space-y-1.5">${pctBar('อัตราการหลอมรวม (Assimilation)', city.assimilation, 'bg-emerald-500')}${pctBar('ความไม่สงบ (Unrest)', city.unrest, 'bg-orange-500')}${pctBar('ความโกรธแค้น (Resentment)', city.resentment, 'bg-rose-500')}
-        <div class="text-[11px] text-slate-400">กองทหารรักษาการณ์ ${city.garrisonStrength.toLocaleString()} นาย • เซลล์ใต้ดิน ${city.insurgentCells} • นโยบาย: <b class="text-amber-300">${Engine.OCCUPATION_POLICY_TH[pol]}</b></div>
+        <div class="text-[11px] text-slate-400">กองทหารรักษาการณ์ ${(city.garrisonStrength || 0).toLocaleString()} นาย • เซลล์ใต้ดิน ${city.insurgentCells || 0} • นโยบาย: <b class="text-amber-300">${Engine.OCCUPATION_POLICY_TH[pol] || pol || 'สมดุล'}</b></div>
         ${riot ? `<div class="p-2 rounded bg-red-900/50 border border-red-500 text-[11px]">⚠️ เกิดจลาจลในเมือง — รัฐบาล AI กำลังประเมินมาตรการรับมือ</div>` : ''}</div>`
-        : `<div class="text-[11px] text-slate-400">ความไม่สงบในเมือง ${(+city.unrest).toFixed(1)}% (เมืองปกติของ ${occ ? Engine.shortNameTh(occ) : ''})</div>`}
+        : `<div class="text-[11px] text-slate-400">ความไม่สงบในเมือง ${(+(city.unrest || 0)).toFixed(1)}% (เมืองปกติของ ${occ ? Engine.shortNameTh(occ) : ''})</div>`}
     </div>`;
   }
 
@@ -1918,7 +1932,7 @@
     if (pt.land) {
       body = `<div class="text-sm font-bold text-white">🗺️ ${pt.countryName || 'ดินแดน'}</div>
         <div class="text-[11px] text-slate-300">พิกัด ${fmtLatLon(pt.dx, pt.dy)}</div>
-        ${st ? `<div class="text-[11px] text-slate-300">ปัจจุบันควบคุมโดย: <button data-open-state="${st.id}" class="font-bold" style="color:${st.color}">${st.flag || ''} ${Engine.shortNameTh(st)}</button>${near && near.isOccupied && near.originalOwnerId !== near.stateId ? ` <span class="text-rose-300">(ถูกยึดครอง — เจ้าของเดิม ${(world.states[near.originalOwnerId] || {}).flag || ''} ${world.states[near.originalOwnerId] ? Engine.shortNameTh(world.states[near.originalOwnerId]) : near.originalOwnerId})</span>` : ''}</div>
+        ${st ? `<div class="text-[11px] text-slate-300">ปัจจุบันควบคุมโดย: <button data-open-state="${st.id}" class="font-bold" style="color:${st.color}">${st.flag || ''} ${Engine.shortNameTh(st)}</button>${near && near.isOccupied && near.originalOwnerId !== near.stateId && world.states[near.originalOwnerId] ? ` <span class="text-rose-300">(ถูกยึดครอง — เจ้าของเดิม ${world.states[near.originalOwnerId].flag || ''} ${Engine.shortNameTh(world.states[near.originalOwnerId])})</span>` : ''}</div>
         ${near ? `<div class="text-[11px] text-slate-300">เมืองที่ใกล้ที่สุดในเขตนี้: <button data-open-city="${near.id}" class="text-sky-400 font-semibold">${Engine.cityNameTh(near)}</button></div>` : ''}
         <div class="grid grid-cols-3 gap-2 text-center bg-slate-900/80 p-2 rounded border border-slate-800 text-[11px] mt-1"><div><div class="text-slate-400">GDP</div><div class="font-bold text-emerald-400">${Math.round(st.gdpB).toLocaleString()}B</div></div><div><div class="text-slate-400">เสถียรภาพ</div><div class="font-bold text-amber-300">${Math.round(st.stability)}</div></div><div><div class="text-slate-400">เมือง</div><div class="font-bold text-sky-300">${Object.values(world.cities).filter((c) => c.stateId === st.id).length}</div></div></div>
         <div class="flex flex-wrap gap-1.5 mt-1"><button data-open-state="${st.id}" class="px-2.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-[11px] font-bold">📖 เปิดแฟ้มรัฐ</button></div>` : '<div class="text-[11px] text-slate-400">ดินแดนนี้ไม่ได้สังกัดรัฐใดในเกม (พื้นที่ไม่สังกัด) — สร้างเมืองใหม่ที่นี่ได้ด้วยปุ่ม ➕🏙️</div>'}`;
