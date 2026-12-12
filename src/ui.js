@@ -18,6 +18,94 @@
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
   }
+  // PR-305: Central Thai localization dictionary for UPPER_SNAKE_CASE enums & safe bold rendering
+  const TH_ENUM_DICT = {
+    regime: {
+      Democracy: 'ประชาธิปไตยรัฐสภา',
+      Constitutional_Monarchy: 'ประชาธิปไตยอันมีพระมหากษัตริย์ทรงเป็นประมุข',
+      Authoritarian: 'อำนาจนิยม',
+      Military_Junta: 'รัฐบาลทหาร',
+      One_Party: 'รัฐพรรคเดียว',
+      Oligarchy: 'คณาธิปไตย',
+      Theocracy: 'เทวาธิปไตย',
+      Absolute_Monarchy: 'สมบูรณาญาสิทธิราชย์'
+    },
+    policy: {
+      Militarist: 'เน้นแสนยานุภาพทางทหาร',
+      Expansionist: 'ขยายอิทธิพลเชิงรุก',
+      Aggressive: 'แข็งกร้าวเชิงยุทธศาสตร์',
+      Defensive: 'ตั้งรับป้องกันประเทศ',
+      Diplomatic: 'เน้นการทูตและพหุภาคี',
+      'Peace-oriented': 'สันติภาพและเสถียรภาพ',
+      'Naval Expansion': 'ขยายกองเรือยุทธการ',
+      Economic: 'มุ่งพัฒนาเศรษฐกิจ',
+      'Tech-focused': 'ขับเคลื่อนด้วยเทคโนโลยี'
+    },
+    status: {
+      War: 'สงคราม',
+      Hostile: 'ปรปักษ์',
+      Tense: 'ตึงเครียด',
+      Neutral: 'เป็นกลาง',
+      Peace: 'สันติภาพ',
+      Friendly: 'มิตรภาพ',
+      Alliance: 'พันธมิตร',
+      ACTIVE: 'กำลังดำเนินการ',
+      ENDED: 'สิ้นสุดแล้ว',
+      EXPIRED: 'หมดอายุ',
+      EXTENDED: 'ต่ออายุแล้ว',
+      RULING: 'พรรครัฐบาล',
+      OPPOSITION: 'พรรคฝ่ายค้าน',
+      COALITION: 'พรรคร่วมรัฐบาล',
+      BANNED: 'ถูกยุบพรรค'
+    },
+    chronicle: {
+      ALL: 'ทั้งหมด',
+      WAR: 'สงคราม',
+      DIPLOMACY: 'การทูต',
+      ECONOMY: 'เศรษฐกิจ',
+      POLITICS: 'การเมือง',
+      MILITARY: 'กองทัพ',
+      DISASTER: 'ภัยพิบัติ',
+      DISASTER_AID: 'ช่วยภัยพิบัติ',
+      ALLIANCE: 'พันธมิตร',
+      RESISTANCE_COALITION: 'แนวร่วมต่อต้าน',
+      SUMMIT: 'ซัมมิต',
+      TREATY: 'สนธิสัญญา',
+      TRADE_WAR: 'สงครามการค้า',
+      REFUGEE: 'ผู้ลี้ภัย',
+      ESPIONAGE: 'ข่าวกรอง',
+      ASSASSINATION: 'ลอบสังหาร',
+      DEFECTION: 'แปรพักตร์',
+      UNDERGROUND: 'ใต้ดิน',
+      TERROR: 'ก่อการร้าย',
+      REFERENDUM: 'ประชามติ',
+      DYNASTY: 'ตระกูล',
+      PARTY: 'พรรคการเมือง',
+      FOUNDER: 'ผู้ก่อตั้งธุรกิจ',
+      LIFEPATH: 'เส้นทางชีวิต',
+      DEVELOPMENT: 'พัฒนาเมือง',
+      WHAT_IF: 'เหตุการณ์พิเศษ',
+      EDIT: 'แก้ไขโลก'
+    }
+  };
+
+  function thEnum(domain, rawCode) {
+    if (rawCode === null || rawCode === undefined || rawCode === '') return '-';
+    const key = String(rawCode).trim();
+    if (domain && TH_ENUM_DICT[domain] && TH_ENUM_DICT[domain][key]) {
+      return TH_ENUM_DICT[domain][key];
+    }
+    for (const d of Object.keys(TH_ENUM_DICT)) {
+      if (TH_ENUM_DICT[d][key]) return TH_ENUM_DICT[d][key];
+    }
+    return key.replace(/_/g, ' ');
+  }
+
+  function renderSafeBold(text) {
+    const escaped = escapeHtml(String(text || ''));
+    return escaped.replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white font-semibold">$1</strong>');
+  }
+
   const escapeAttr = escapeHtml;
 
   const Engine = window.World2026Engine;
@@ -27,65 +115,89 @@
   // Persistent UI State (Rule 37: Never reset selected City/Camp/Carrier/NPC when editing!)
   const uiState = {
     mainTab: 'map',
-    currentEntityUri: 'state:TH',
-    entityHistoryStack: ['world:WORLD', 'state:TH'],
-    entityHistoryIndex: 1,
+    currentEntityUri: 'world:WORLD',
+    entityHistoryStack: ['world:WORLD'],
+    entityHistoryIndex: 0,
     entityInlineEditMode: false,
     armyPageSubTab: 'overview',
     militaryHubSubTab: 'army',
     militaryHubStateFilter: 'ALL',
-    stateHubSort: 'power',
-    mapClickOpensEntityPage: true, // 'map' | 'states' | 'cities' | 'npcs' | 'observer' | 'edit' | 'logistics' | 'chronicle' | 'benchmark'
-    editCategory: 'cities', // 'cities' | 'camps' | 'carriers' | 'equipment' | 'npcs' | 'states' | 'wars' | 'companies'
+    mapClickOpensEntityPage: true,
+    editCategory: 'cities',
     editSearch: '',
-    selectedMapEntityType: 'carrier', // 'city' | 'camp' | 'carrier'
-    selectedMapEntityId: 'CSG_US_FORD',
-    carrierMoveMode: false,
+    selectedMapEntityType: null,
+    selectedMapEntityId: null,
     addCityMode: false,
-    mapZoom: 1,
-    mapPanX: 0,
-    mapPanY: 0,
-    isDraggingMap: false,
-    dragStartX: 0,
-    dragStartY: 0,
     chronicleFilter: 'ALL',
     chronicleSearch: '',
-    mapRegionFilter: 'ALL', // 'ALL' | 'ASEAN_TH' | 'EAST_ASIA' | 'EUROPE' | 'AMERICA' | 'INDO_ME'
-    mapColorMode: 'state', // 'state' | 'economy' | 'supply' | 'military'
-    // Deep Dossier Window selections
-    dossierStateId: 'TH',
-    dossierCityId: 'CITY_TH_BKK',
+    mapRegionFilter: 'ALL',
+    mapColorMode: 'state',
+    // Deep Dossier Window selections (PR-304: Pure Observer neutral defaults)
+    dossierStateId: null,
+    dossierCityId: null,
     dossierCityFilterState: 'ALL',
     dossierCitySearch: '',
     dossierNpcId: null,
     dossierNpcFilterState: 'ALL',
     dossierNpcFilterTrack: 'ALL',
     dossierNpcSearch: '',
-    navHistory: [
-      { type: 'state', id: 'TH', label: '🇹🇭 ราชอาณาจักรไทย' },
-      { type: 'city', id: 'CITY_TH_BKK', label: '🏙️ กรุงเทพมหานคร' },
-      { type: 'carrier', id: 'CSG_US_FORD', label: '⚓ USS Gerald R. Ford' }
-    ],
-    // Persistent selections per Edit category so editing City A stays on City A!
-    selectedEditCityId: 'CITY_TH_BKK',
-    selectedEditCampId: 'CAMP_TH_SARABURI',
-    selectedEditCarrierId: 'CSG_US_FORD',
+    navHistory: [],
+    selectedEditCityId: null,
+    selectedEditCampId: null,
+    selectedEditCarrierId: null,
     selectedEditNpcId: null,
-    selectedEditStateId: 'TH',
-    selectedWarStateA: 'US',
-    selectedWarStateB: 'CN',
+    selectedEditStateId: null,
+    selectedWarStateA: null,
+    selectedWarStateB: null,
     selectedWarStatus: 'War',
     observerSubTab: 'matrix',
-    debugInspectUri: 'state:TH',
-    selectedIntelSponsor: 'US',
-    selectedIntelTarget: 'CN',
-    selectedIntelOpType: 'spy_network',
-    selectedMilIntelType: 'reconnaissance',
-    selectedDipAction20: 'negotiate',
-    selectedForeignPolAction: 'support_opposition',
+    debugInspectUri: 'world:WORLD',
+    selectedIntelSponsor: null,
+    selectedIntelTarget: null,
     toastMessage: '',
     toastTimeout: null
   };
+
+  // PR-304: 1-step Edit Hub Undo snapshot store
+  let worldEditUndoEntry = null;
+
+  function captureEditUndoSnapshot(label) {
+    if (!world) return;
+    try {
+      worldEditUndoEntry = {
+        label: String(label || 'การแก้ไขล่าสุด'),
+        tick: world.tick || 0,
+        snapshotJson: JSON.stringify(world)
+      };
+    } catch (_) {
+      worldEditUndoEntry = null;
+    }
+  }
+
+  function undoLastWorldEdit() {
+    if (!worldEditUndoEntry || !worldEditUndoEntry.snapshotJson) {
+      showToast('⚠️ ไม่มีประวัติการแก้ไขให้ย้อนกลับ');
+      return false;
+    }
+    const tickDelta = (world?.tick || 0) - (worldEditUndoEntry.tick || 0);
+    if (tickDelta > 0 && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      const ok = window.confirm(`โลกเดินหน้าไปแล้ว ${tickDelta} วันหลังการแก้ไข "${worldEditUndoEntry.label}" ต้องการย้อนกลับไปยังสถานะก่อนหน้าหรือไม่?`);
+      if (!ok) return false;
+    }
+    try {
+      const restored = JSON.parse(worldEditUndoEntry.snapshotJson);
+      world = Engine.hydrateAllWorldSubsystems ? Engine.hydrateAllWorldSubsystems(restored) : restored;
+      const undoneLabel = worldEditUndoEntry.label;
+      worldEditUndoEntry = null;
+      if (typeof renderAll === 'function') renderAll();
+      else { renderTopBar(); renderEditCenter(); }
+      showToast(`↩️ ย้อนกลับการแก้ไข "${undoneLabel}" เรียบร้อยแล้ว`);
+      return true;
+    } catch (e) {
+      showToast('⚠️ ไม่สามารถย้อนกลับการแก้ไขได้');
+      return false;
+    }
+  }
 
   function pushNavHistory(type, id, label) {
     uiState.navHistory = uiState.navHistory.filter((h) => !(h.type === type && h.id === id));
@@ -402,7 +514,7 @@
             : 'px-3 py-2 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-slate-700 text-slate-300 flex items-center gap-1.5 whitespace-nowrap';
       }
     });
-    document.querySelectorAll('[data-bottom-nav]').forEach((b) => {
+    document.querySelectorAll('#compactBottomNav [data-bottom-nav]').forEach((b) => {
       const bt = b.getAttribute('data-bottom-nav');
       const active = bt === tab;
       b.className = active
@@ -430,7 +542,7 @@
   const MAP_REGIONS = {
     ALL: [-180, -58, 180, 84],
     ASIA: [40, -15, 152, 58],
-    ASEAN_TH: [92, -9, 122, 24],
+    SE_ASIA: [92, -9, 122, 24],
     EAST_ASIA: [100, 16, 150, 55],
     EUROPE: [-14, 33, 48, 72],
     AMERICA: [-135, 8, -55, 58],
@@ -513,7 +625,7 @@
   uiState.mapNearby = [];
   uiState.mapLayers = { territory: true, cities: true, bases: true, fleets: true, armies: true, convoys: true, fronts: true, routes: true, labels: true, grid: true, rivers: true, minimap: true };
   uiState.mapFullscreen = false;
-  uiState.mapRegionFilter = 'ASIA';
+  uiState.mapRegionFilter = 'ALL';
 
   // ---------- helpers ----------
   function hexToRgb(h) {
@@ -733,8 +845,8 @@
       const r = c.resources || {};
       if ((r.oil || 0) >= 68 || (r.gas || 0) >= 68) return '#f59e0b';
       if ((r.semiconductors || 0) >= 68) return '#38bdf8';
-      if ((r.iron || 0) >= 68 || (r.rareEarth || 0) >= 65) return '#a855f7';
-      if ((r.food || 0) >= 72) return '#10b981';
+      if ((r.iron || 0) >= 68 || (r.rareEarths ?? r.rareEarth ?? 0) >= 65) return '#a855f7';
+      if ((r.foodGrain ?? r.food ?? 0) >= 72) return '#10b981';
       return '#64748b';
     }
     if (mode === 'infrastructure') {
@@ -775,7 +887,7 @@
     }
     if (mode === 'currency_stability') {
       const st = world.states[c.stateId];
-      const idx = st?.centralBank?.currencyStrengthIndex ?? 100;
+      const idx = st?.centralBank?.exchangeRateIndex ?? st?.centralBank?.currencyStrengthIndex ?? 100;
       return idx >= 104 ? '#10b981' : idx >= 95 ? '#38bdf8' : idx >= 82 ? '#f59e0b' : '#ef4444';
     }
     if (mode === 'sovereign_debt') {
@@ -1154,7 +1266,7 @@
     // --- fronts ---
     if (L.fronts) {
       (world.wars || []).forEach((w) => {
-        Engine.ensureWarMultiFronts(world, w);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
         (w.fronts || []).forEach((fr, fIdx) => {
           const p = gameToDisp(fr.x, fr.y);
           const x = SX(p[0]), y = SY(p[1]);
@@ -1564,7 +1676,7 @@
     if (uiState.addCityMode) {
       if (!isLandAt(wp.x, wp.y)) { showToast('⚠️ แตะบนพื้นดินเท่านั้นเพื่อสร้างเมืองใหม่'); return; }
       const country = countryAt(wp.x, wp.y);
-      const stId = (country && country.g && world.states[country.g]) ? country.g : (uiState.dossierStateId || 'TH');
+      const stId = (country && country.g && world.states[country.g]) ? country.g : (uiState.dossierStateId || Object.keys(world.states).sort()[0]);
       const st = world.states[stId] || world.states.TH;
       const customName = document.getElementById('inpNewMapCityName')?.value?.trim() || `${st.shortName} New City #${(world.nextId % 89) + 10}`;
       const created = Engine.createCustomCity(world, { stateId: st.id, name: customName, x: coords.x, y: coords.y });
@@ -1581,21 +1693,7 @@
       showToast(`🏙️ สร้างเมืองใหม่ "${created.name}" (${st.shortName}) ที่ ${fmtLatLon(wp.x, wp.y)} สำเร็จ!`);
       return;
     }
-    if (uiState.carrierMoveMode && uiState.selectedMapEntityType === 'carrier') {
-      const csg = world.carriers[uiState.selectedMapEntityId];
-      if (csg) {
-        if (isLandAt(wp.x, wp.y)) { showToast('⚠️ เรือบรรทุกเครื่องบินต้องแล่นในน่านน้ำ — แตะบนทะเลเท่านั้น'); return; }
-        csg.targetX = coords.x;
-        csg.targetY = coords.y;
-        csg.stationX = coords.x;
-        csg.stationY = coords.y;
-        uiState.carrierMoveMode = false;
-        showToast(`⚓ สั่งการ ${csg.name} เดินเรือไปยัง ${seaNameAtDisp(wp.x, wp.y)} (${fmtLatLon(wp.x, wp.y)})`);
-        renderTacticalMap();
-        renderMapInspector();
-        return;
-      }
-    }
+    // PR-304: Pure Observer mode — carrier routing is fully autonomous
     uiState.mapNearby = nearby.filter((n) => !hit || n.kind !== hit.kind || n.id !== hit.id).map((n) => ({ kind: n.kind, id: n.id, title: n.title }));
     if (hit) {
       uiState.mapPoint = null;
@@ -1815,7 +1913,7 @@
     document.getElementById('btnMapSearch')?.addEventListener('click', doSearch);
     document.getElementById('inpMapSearch')?.addEventListener('change', doSearch);
     document.getElementById('inpMapSearch')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
-    setTimeout(() => { setCameraToRegion('ASIA'); const rs = document.getElementById('selMapRegionFilter'); if (rs) rs.value = 'ASIA'; renderTacticalMap(); }, 30);
+    setTimeout(() => { setCameraToRegion('ALL'); const rs = document.getElementById('selMapRegionFilter'); if (rs) rs.value = 'ALL'; renderTacticalMap(); }, 30);
   }
 
   // =========================================================================
@@ -1973,12 +2071,7 @@
     if (type === 'city' && world.cities[id]) box.insertAdjacentHTML('afterbegin', cityOccupationBlock(world.cities[id]));
     else if (type === 'camp' && world.camps[id]) box.insertAdjacentHTML('afterbegin', campInspectorBlock(world.camps[id]));
     else if (type === 'carrier' && world.carriers[id]) box.insertAdjacentHTML('afterbegin', carrierInspectorBlock(world.carriers[id]));
-    bindOccupationButtons(box);
     bindDynamicDossierLinks(box);
-  }
-
-  function bindOccupationButtons(box) {
-    // Pure observer mode: occupation policies & riot responses are handled autonomously by AI
   }
 
   // =========================================================================
@@ -1996,11 +2089,7 @@
       const el = document.getElementById(id);
       if (el) el.innerHTML = controlStripHtml();
     });
-    const top = document.getElementById('btnToggleAiTop');
-    if (top) {
-      top.textContent = world.aiSandbox ? '🤖 AI: เปิด' : '🤖 AI: ปิด';
-      top.className = `px-2 py-0.5 rounded text-[11px] font-bold ${world.aiSandbox ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-200'}`;
-    }
+
   }
 
   function handleAct(act) {
@@ -2037,12 +2126,7 @@
 
       <div class="p-3 rounded-xl bg-slate-900/90 border border-indigo-500/40 space-y-2">
         <div class="font-bold text-indigo-300 text-sm">🔬 ศูนย์วิจัยและพัฒนา (R&D)</div>
-        <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
-          <select id="rdState" class="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white">${stOpts}</select>
-          <select id="rdBranch" class="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white">${brOpts}</select>
-          <div class="flex items-center gap-2"><input id="rdAmount" type="range" min="2" max="200" value="20" class="flex-1" /><b id="rdAmountLbl" class="text-sky-300 w-14 text-right">$20B</b></div>
-          <div class="text-slate-300">แต้มวิจัย: <b id="rdRP" class="text-emerald-300">${pst.researchPoints}</b> • งบคลัง $<span id="rdTreasury">${pst.treasuryB}</span>B</div>
-        </div>
+        <div class="text-xs text-slate-300">แต้มวิจัยเฉลี่ยโลก: <b class="text-emerald-300">${Math.round(Object.values(world.states).reduce((a, s) => a + (s.researchPoints || 0), 0) / Math.max(1, Object.keys(world.states).length))}</b> • รัฐกำลังวิจัยอิสระทุกสาขา</div>
         <div class="text-[11px] text-slate-400">🤖 รัฐต่างๆ ทุ่มงบวิจัย อัปเกรดเทคโนโลยี และออกแบบยุทโธปกรณ์เองโดยอัตโนมัติ</div>
         <div id="rdInfo" class="text-[11px] text-slate-400"></div>
       </div>
@@ -2115,7 +2199,7 @@
 
     renderControlStrips();
     bindDynamicDossierLinks(box);
-    bindOccupationButtons(box);
+
       }
 
   function renderMapInspectorLegacy() {
@@ -2347,7 +2431,7 @@
       chronFeed.innerHTML = world.chronicle
         .slice(0, 10)
         .map((item) => {
-          if (Engine.enrichChronicleEventV220) Engine.enrichChronicleEventV220(world, item);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
           return `
           <div class="text-xs py-2 border-b border-slate-800/80 flex items-start gap-2">
             <div class="w-[78px] shrink-0 flex flex-col items-start gap-1 pt-0.5">
@@ -2608,7 +2692,7 @@
 
             <!-- Patch 1.2.0: Strategic Resources & Naval Blockade Status -->
             ${(() => {
-              Engine.ensureStateStrategicResources(world, st);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
               const sr = st.strategicResources;
               return `
               <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-3 mt-2 space-y-2">
@@ -2643,7 +2727,7 @@
 
             <!-- Patch 1.3.0: Parliament, Nuclear Deterrence, DEFCON & Cyber Readiness -->
             ${(() => {
-              Engine.ensureStateParliamentAndStrategicStatus(world, st);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
               const parl = st.parliament;
               const nuc = st.nuclear;
               return `
@@ -2898,7 +2982,7 @@
 
             <!-- Governor, Regional Parliament & Active Urban Project (V2.1 Pillar 2) -->
             ${(() => {
-              if (Engine.ensureRegionalParliamentsAndGovernorsV210) Engine.ensureRegionalParliamentsAndGovernorsV210(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
               const rp = city.regionalPolitics || {};
               const parl = rp.regionalParliament || { name: `สภาท้องถิ่น ${city.name}`, totalSeats: 42, rulingSeats: 25, oppositionSeats: 17, localSupportPct: 76, autonomyDemandPct: 24, localPolicyFocus: 'INFRA_LOGISTICS', localPolicyLabel: '🚄 เร่งรัดโครงสร้างพื้นฐานและโลจิสติกส์' };
               const stepScore = rp.nationalSteppingStoneScore || (gov ? gov.nationalSteppingStoneScore || 65 : 50);
@@ -2912,7 +2996,7 @@
                       ${
                         gov
                           ? `<div class="text-sm font-bold text-white mt-0.5">${gov.name} (อายุ ${gov.age} ปี)</div>
-                             <div class="text-[11px] text-slate-300">สังกัดพรรคท้องถิ่น: <b class="text-amber-300">${rp.governorParty || '-'}</b> (${rp.centralGovAlignment === 'OPPOSITION_STRONGHOLD' ? '<span class="text-rose-400">ฐานเสียงฝ่ายค้าน</span>' : '<span class="text-emerald-400">พันธมิตรรัฐบาลกลาง</span>'})</div>
+                             <div class="text-[11px] text-slate-300">สังกัดพรรคท้องถิ่น: <b class="text-amber-300">${rp.governorParty || '-'}</b> (${rp.centralGovAlignment === 'OPPOSITION_STRONGHOLD' ? '<span class="text-rose-400">ฐานเสียงฝ่ายค้าน</span>' : rp.centralGovAlignment === 'TUG_OF_WAR' ? '<span class="text-amber-300">พื้นที่ช่วงชิงอำนาจ (Tug-of-War)</span>' : '<span class="text-emerald-400">พันธมิตรรัฐบาลกลาง</span>'})</div>
                              <div class="text-[11px] text-slate-400">IQ ${gov.intelligence} • บริหาร ${gov.knowledge.administration} • เศรษฐกิจ ${gov.knowledge.economics} • ดัชนีดาวรุ่งระดับชาติ: <b class="text-emerald-400">${stepScore}/100</b></div>`
                           : `<div class="text-sm text-slate-500">ตำแหน่งว่าง</div>`
                       }
@@ -3003,8 +3087,14 @@
     });
 
     document.getElementById('inpCityWindowSearch')?.addEventListener('input', (e) => {
+      const caret = e.target.selectionStart ?? e.target.value.length;
       uiState.dossierCitySearch = e.target.value;
       renderCitiesWindow();
+      const refreshed = document.getElementById('inpCityWindowSearch');
+      if (refreshed) {
+        refreshed.focus();
+        try { refreshed.setSelectionRange(caret, caret); } catch (_) {}
+      }
     });
 
     container.querySelectorAll('button[data-select-dossier-city]').forEach((btn) => {
@@ -3026,6 +3116,209 @@
   // =========================================================================
   // NEW WINDOW 3: หน้าต่างข้อมูลบุคคล / แฟ้มตัวละครเชิงลึก (CHARACTERS / NPC DOSSIER WINDOW)
   // =========================================================================
+
+  // =========================================================================
+  // PATCH v3.1.0: HUMAN CORE v3.1 OBSERVER MIND INSPECTOR (STRICT READ-ONLY)
+  // Zero Engine.ensure*/enrich* calls — safe under Deep-Freeze Proxy Gate.
+  // =========================================================================
+  const MIND_TRAIT_LABELS_TH_UI = {
+    intelligence: 'ความฉลาด (Intelligence)',
+    cunning: 'ไหวพริบชิงเหลี่ยม (Cunning)',
+    empathy: 'ความเห็นอกเห็นใจ (Empathy)',
+    selfRegulation: 'คุมอารมณ์ (Self-Reg)',
+    socialAttunement: 'อ่านใจคน (Social)',
+    ambition: 'ความทะเยอทะยาน (Ambition)',
+    caution: 'ความรอบคอบ (Caution)',
+    integrity: 'คุณธรรมพื้นฐาน (Integrity)',
+    aggression: 'ความดุดัน (Aggression)',
+    loyaltyToOffice: 'ภักดีต่อสถาบัน (Loyalty)',
+    reformDrive: 'แรงผลักปฏิรูป (Reform)'
+  };
+  const MIND_VALUE_LABELS_TH_UI = {
+    order: 'ความมั่นคง',
+    prosperity: 'เศรษฐกิจ',
+    glory: 'เกียรติยศ',
+    kin: 'วงศ์ตระกูล',
+    justice: 'ความยุติธรรม',
+    autonomy: 'เอกราช',
+    ideology: 'อุดมการณ์',
+    legacy: 'ชื่อเสียงประวัติศาสตร์'
+  };
+  const MIND_DRIVE_LABELS_TH_UI = {
+    security: 'ความมั่นคง',
+    wealth: 'ความมั่งคั่ง',
+    honor: 'เกียรติยศ',
+    power: 'อำนาจ',
+    belonging: 'การยอมรับ',
+    autonomy: 'อิสระตัดสินใจ',
+    purpose: 'ภารกิจชีวิต',
+    vengeance: 'ความแค้น'
+  };
+  const MIND_IDEO6_LABELS_TH_UI = {
+    econ: 'เศรษฐกิจ (รัฐ↔ตลาด)',
+    social: 'สังคม (อนุรักษ์↔เสรี)',
+    national: 'ชาตินิยม (สากล↔ชาติ)',
+    authority: 'อำนาจรัฐ (กระจาย↔รวมศูนย์)',
+    security: 'ความมั่นคง (พิราบ↔เหยี่ยว)',
+    faith: 'ศรัทธา/ประเพณี'
+  };
+
+  function renderHumanCoreInspectorV310(n) {
+    if (!n || !n.mind) return '';
+    const m = n.mind;
+    const facets = Engine.deriveMindFacetsV310 ? Engine.deriveMindFacetsV310(n) : null;
+    const echoPct = Engine.computeEchoChamberPctV310 ? Engine.computeEchoChamberPctV310(world, n) : 0;
+    const tr = m.traits || {};
+    const af = m.affect || {};
+    const vals = m.values || {};
+    const drives = m.drives || {};
+    const ideo6 = m.ideology6 || {};
+    const locks = m.locks || {};
+
+    const topValues = Object.entries(vals)
+      .sort((a, b) => (b[1] || 0) - (a[1] || 0))
+      .slice(0, 4);
+
+    const redLineCatalog = Engine.MIND_RED_LINES_V310 || {};
+    const quirkCatalog = Engine.MIND_QUIRKS_V310 || {};
+    const formativeCatalog = Engine.MIND_FORMATIVE_EVENTS_V310 || {};
+
+    const redLinesHtml = (m.redLines || []).length > 0
+      ? (m.redLines || []).map((id) => {
+          const def = redLineCatalog[id];
+          return `<span class="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[10px] font-bold">🚫 ${escapeHtml(def ? def.labelTh : id)}</span>`;
+        }).join('')
+      : '<span class="text-slate-500 text-[10px]">ไม่มีเส้นแดงตายตัว</span>';
+
+    const quirksHtml = (m.quirks || []).length > 0
+      ? (m.quirks || []).map((id) => {
+          const def = quirkCatalog[id];
+          return `<span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-semibold" title="${escapeAttr(def ? def.descTh : id)}">⚡ ${escapeHtml(def ? def.labelTh : id)}</span>`;
+        }).join('')
+      : '<span class="text-slate-500 text-[10px]">ไม่มีนิสัยสุดโต่ง</span>';
+
+    const formativeHtml = (m.formativeEvents || []).length > 0
+      ? (m.formativeEvents || []).map((id) => {
+          const def = formativeCatalog[id];
+          return `<span class="px-2 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 text-[10px]">🌱 ${escapeHtml(def ? def.labelTh : id)}</span>`;
+        }).join('')
+      : '<span class="text-slate-500 text-[10px]">-</span>';
+
+    const drivesHtml = Object.keys(MIND_DRIVE_LABELS_TH_UI).map((dk) => {
+      const d = drives[dk] || { deficit: 0, weight: 50 };
+      const pct = clamp(Math.round(d.deficit || 0), 0, 100);
+      const barCol = pct >= 70 ? 'bg-rose-500' : pct >= 45 ? 'bg-amber-500' : 'bg-emerald-500';
+      return `
+        <div class="bg-slate-900/90 p-2 rounded border border-slate-800">
+          <div class="flex justify-between text-[10px] mb-1">
+            <span class="text-slate-300">${MIND_DRIVE_LABELS_TH_UI[dk]}</span>
+            <span class="font-mono font-bold ${pct >= 70 ? 'text-rose-300' : pct >= 45 ? 'text-amber-300' : 'text-emerald-300'}">${pct}%</span>
+          </div>
+          <div class="w-full h-1.5 bg-slate-800 rounded overflow-hidden">
+            <div class="${barCol} h-full" style="width:${pct}%"></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const logEntries = Array.isArray(m.log) ? m.log.slice(0, 6) : [];
+    const logHtml = logEntries.length > 0
+      ? logEntries.map((entry) => {
+          const vetoBadge = Array.isArray(entry.vetoed) && entry.vetoed.length > 0
+            ? `<div class="text-[10px] text-rose-300 mt-0.5">🚫 ปัดตก (Vetoed): ${entry.vetoed.map((v) => escapeHtml(typeof v === 'string' ? v : (v.labelTh || v.actionId || v.reasonTh || ''))).join(', ')}</div>`
+            : '';
+          const aspBadge = entry.aspirationStopped
+            ? '<span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[9px] font-bold">⚡ Satisficing</span>'
+            : '';
+          return `
+            <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-2 space-y-0.5">
+              <div class="flex flex-wrap justify-between items-center gap-1 text-[10px]">
+                <span class="font-bold text-white">[ค.ศ. ${entry.year || world.year}] ${escapeHtml(entry.actionLabel || entry.actionId || '-')}</span>
+                <div class="flex items-center gap-1.5">
+                  ${aspBadge}
+                  <span class="text-slate-400 font-mono">T=${Number(entry.temperature || 1).toFixed(2)} • ${escapeHtml(entry.domain || 'core')}</span>
+                </div>
+              </div>
+              <div class="text-[11px] text-amber-200">${escapeHtml(entry.reasonTh || '-')}</div>
+              ${vetoBadge}
+            </div>
+          `;
+        }).join('')
+      : '<div class="text-[11px] text-slate-500">ยังไม่มีบันทึกการตัดสินใจจากแกนมนุษย์ในรอบล่าสุด</div>';
+
+    const lockCount = Object.keys(locks).filter((k) => locks[k]).length;
+    const scar = Math.round(af.integrityScar || 0);
+
+    return `
+      <div class="bg-slate-950 p-4 rounded-xl border border-cyan-500/40 space-y-3 text-xs">
+        <div class="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800 pb-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="font-bold text-cyan-300 text-sm">🧠 แกนมนุษย์ v3.1 — ผ่าสมองและตรรกะการตัดสินใจ (Human Core)</span>
+            ${echoPct >= 35 ? `<span class="px-2 py-0.5 rounded bg-rose-600/30 border border-rose-500/60 text-rose-200 text-[10px] font-bold">⚠️ ฟองสบู่ข้อมูล / Yes-Men ${echoPct}%</span>` : `<span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 text-[10px]">Echo Chamber ${echoPct}%</span>`}
+            ${lockCount > 0 ? `<span class="px-2 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 text-[10px] font-bold">🔒 Player Locked (${lockCount})</span>` : ''}
+          </div>
+          <span class="text-[11px] text-slate-400">บุคลิกใกล้เคียง: <b class="text-cyan-200">${escapeHtml(facets ? facets.archetypeLabel : (n.personality?.archetypeLabel || '-'))}</b></span>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+          <div class="bg-slate-900 p-2 rounded border border-slate-800">
+            <div class="text-[10px] text-slate-400">EQ สังเคราะห์</div>
+            <div class="font-bold text-cyan-300 text-sm">${facets ? facets.displayedEQ : '-'}/100</div>
+          </div>
+          <div class="bg-slate-900 p-2 rounded border border-slate-800">
+            <div class="text-[10px] text-slate-400">คุณธรรมใช้งานจริง</div>
+            <div class="font-bold text-emerald-300 text-sm">${facets ? facets.effectiveIntegrity : (tr.integrity ?? 60)}/100 ${scar > 0 ? `<span class="text-[10px] text-rose-400">(-แผล ${scar})</span>` : ''}</div>
+          </div>
+          <div class="bg-slate-900 p-2 rounded border border-slate-800">
+            <div class="text-[10px] text-slate-400">ความกล้าเสี่ยง</div>
+            <div class="font-bold text-amber-300 text-sm">${facets ? facets.riskTolerance : '-'}%</div>
+          </div>
+          <div class="bg-slate-900 p-2 rounded border border-slate-800">
+            <div class="text-[10px] text-slate-400">ความเสี่ยงทุจริต</div>
+            <div class="font-bold text-rose-300 text-sm">${facets ? facets.corruptionRisk : '-'}%</div>
+          </div>
+          <div class="bg-slate-900 p-2 rounded border border-slate-800">
+            <div class="text-[10px] text-slate-400">อารมณ์ / ความเครียด</div>
+            <div class="font-bold text-white text-sm">${Math.round(af.mood || 0) >= 0 ? '+' : ''}${Math.round(af.mood || 0)} / <span class="${(af.stress || 0) >= 65 ? 'text-rose-400' : 'text-sky-300'}">${Math.round(af.stress || 0)}</span></div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div class="bg-slate-900/70 p-3 rounded-lg border border-slate-800 space-y-2">
+            <div class="font-bold text-sky-300 text-[11px]">🎯 ค่านิยมหลัก (Values รวม 100) & เส้นแดงทางศีลธรรม</div>
+            <div class="flex flex-wrap gap-1.5">
+              ${topValues.map(([k, v]) => `<span class="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-500/40 text-sky-200 text-[10px] font-bold">${MIND_VALUE_LABELS_TH_UI[k] || k}: ${v}</span>`).join('')}
+            </div>
+            <div class="flex flex-wrap gap-1.5 pt-1 border-t border-slate-800">${redLinesHtml}</div>
+            <div class="flex flex-wrap gap-1.5 pt-1 border-t border-slate-800">${quirksHtml}</div>
+            <div class="flex flex-wrap gap-1.5 pt-1 border-t border-slate-800">${formativeHtml}</div>
+            <div class="grid grid-cols-3 sm:grid-cols-6 gap-1 pt-1 border-t border-slate-800 text-[10px] text-center">
+              ${Object.keys(MIND_IDEO6_LABELS_TH_UI).map((ik) => `<div class="bg-slate-950 px-1 py-1 rounded border border-slate-800"><div class="text-slate-400 truncate">${ik}</div><div class="font-mono font-bold text-white">${Math.round(ideo6[ik] || 0)}</div></div>`).join('')}
+            </div>
+          </div>
+
+          <div class="bg-slate-900/70 p-3 rounded-lg border border-slate-800 space-y-2">
+            <div class="font-bold text-amber-300 text-[11px]">🔥 แรงขับภายใน 8 ด้าน (Organic Drives Deficit — ยิ่งสูงยิ่งกดดัน)</div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">${drivesHtml}</div>
+            <div class="flex flex-wrap gap-3 text-[10px] text-slate-400 pt-1 border-t border-slate-800">
+              <span>Hubris: <b class="text-amber-300">${Math.round(af.hubris || 0)}</b></span>
+              <span>Paranoia: <b class="text-rose-300">${Math.round(af.paranoia || 0)}</b></span>
+              <span>Fatigue: <b class="text-slate-200">${Math.round(af.fatigue || 0)}</b></span>
+              <span>Confidence: <b class="text-emerald-300">${Math.round(af.confidence || 50)}</b></span>
+              <span>ความจำลึก: <b class="text-cyan-300">${(m.memories || []).length}</b></span>
+              <span>ความสัมพันธ์ลึก: <b class="text-purple-300">${(Array.isArray(m.relations) ? m.relations.length : Object.keys(m.relations || {}).length)}</b></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="font-bold text-emerald-300 text-[11px]">🧾 บันทึกตรรกะการตัดสินใจล่าสุด (Decision Trace Log & Veto Audit)</div>
+          <div class="space-y-1.5 max-h-48 overflow-y-auto">${logHtml}</div>
+        </div>
+      </div>
+    `;
+  }
+
   function renderNPCMindsView() {
     const dossierBox = document.getElementById('npcFullDossierContainer');
     const tbody = document.getElementById('npcMindsTableBody');
@@ -3267,6 +3560,7 @@
         switchMainTab('edit');
       });
 
+      dossierBox.insertAdjacentHTML("beforeend", renderHumanCoreInspectorV310(selNpc));
       dossierBox.insertAdjacentHTML("beforeend", renderNpcProfileTabsV270(selNpc));
       bindNpcProfileTabsV270(dossierBox);
       bindDynamicDossierLinks(dossierBox);
@@ -3309,7 +3603,7 @@
   function renderObserverWindow() {
     const box = document.getElementById('observerWindowBody');
     if (!box) return;
-    Engine.ensureWorldSystemsV200(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
     const reports = Engine.generateWorldReportsV200(world);
     const sub = uiState.observerSubTab || 'matrix';
 
@@ -3516,7 +3810,7 @@
         </div>`;
     } else {
       // stories_debug: Story Highlights + Debug "Why?" Inspector + 8 Scenario Runner
-      const insp = Engine.inspectEntityWhyV200(world, uiState.debugInspectUri || 'state:TH');
+      const insp = Engine.inspectEntityWhyV200(world, uiState.debugInspectUri || 'world:WORLD');
       subBodyHtml = `
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
           <div class="bg-slate-950 p-4 rounded-xl border border-amber-500/40 space-y-2.5">
@@ -3535,7 +3829,7 @@
             <div class="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800 pb-2">
               <h3 class="font-bold text-sky-300">🔍 Debug / Observer "Why?" Inspector (วิเคราะห์เหตุผลเบื้องหลัง AI)</h3>
               <div class="flex gap-1">
-                <input id="inpDebugUri" type="text" value="${escapeAttr(uiState.debugInspectUri || 'state:TH')}" placeholder="เช่น state:TH, person:NPC_1, war:..." class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white w-44" />
+                <input id="inpDebugUri" type="text" value="${escapeAttr(uiState.debugInspectUri || 'world:WORLD')}" placeholder="เช่น world:WORLD, state:JP, person:NPC_1, war:..." class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white w-44" />
                 <button id="btnRunDebugInspect" type="button" class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold">ตรวจสอบ</button>
               </div>
             </div>
@@ -3585,7 +3879,7 @@
       });
     });
     document.getElementById('btnRunDebugInspect')?.addEventListener('click', () => {
-      uiState.debugInspectUri = document.getElementById('inpDebugUri')?.value || 'state:TH';
+      uiState.debugInspectUri = document.getElementById('inpDebugUri')?.value || 'world:WORLD';
       renderObserverWindow();
     });
     box.querySelectorAll('[data-run-scenario]').forEach((b) => {
@@ -3631,7 +3925,12 @@
           ${c.label}
         </button>`
       )
-      .join('');
+      .join('') +
+      `<button id="btnUndoLastWorldEdit" class="ml-auto px-3 py-1.5 rounded-lg text-xs font-semibold transition ${worldEditUndoEntry ? 'bg-amber-600 hover:bg-amber-500 text-white shadow' : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'}" ${worldEditUndoEntry ? '' : 'disabled'}>↩️ ${worldEditUndoEntry ? 'ย้อนกลับ: ' + escapeHtml(worldEditUndoEntry.label) : 'ย้อนกลับ (ว่าง)'}</button>`;
+
+    document.getElementById('btnUndoLastWorldEdit')?.addEventListener('click', () => {
+      undoLastWorldEdit();
+    });
 
     catBar.querySelectorAll('button[data-edit-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -3706,9 +4005,7 @@
               <button data-open-city="${city.id}" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold">
                 🏙️ ดูหน้าต่างข้อมูลเมืองนี้
               </button>
-              <button id="btnEditCityMegaStockpile" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow">
-                ⚡ อัดทรัพยากร+อาวุธชุดใหญ่ไว้ที่เมืองนี้จุดเดียว
-              </button>
+
             </div>
           </div>
 
@@ -3793,14 +4090,10 @@
       });
     });
 
-    document.getElementById('btnEditCityMegaStockpile')?.addEventListener('click', () => {
-      Engine.injectMegaStockpileIntoNode(world, city.id);
-      renderEditCenter();
-      renderTopBar();
-      showToast(`⚡ อัดทรัพยากรชุดใหญ่ไว้ที่ ${city.name} เรียบร้อย! NPC กำลังจัดขบวนรถและเรือกระจายเสบียงไปยังฐานทัพอื่น`);
-    });
+
 
     document.getElementById('btnSaveCityEdit')?.addEventListener('click', () => {
+      captureEditUndoSnapshot(`แก้ไขเมือง ${city.name}`);
       city.popM = Engine.sanitizeEditNumber(document.getElementById('inpCityPop').value, city.popM, 0.01, 150);
       city.infrastructure = Engine.sanitizeEditNumber(document.getElementById('inpCityInfra').value, city.infrastructure, 0, 100);
       city.economy = Engine.sanitizeEditNumber(document.getElementById('inpCityEcon').value, city.economy, 0, 100);
@@ -4069,7 +4362,7 @@
       const newId = `CSG_${st.id}_${++world.nextId}`;
       world.carriers[newId] = {
         id: newId,
-        name: `CSG ${st.shortName} Chakri-Vanguard #${world.nextId % 100}`,
+        name: `CSG ${st.shortName} Strike Group #${world.nextId % 100}`,
         stateId: st.id,
         carrierClass: 'CVN_Ford',
         x: Math.min(900, Math.max(100, st.mapCenter.x + 25)),
@@ -4347,6 +4640,128 @@
             </div>
           </div>
 
+          ${(() => {
+            const m = npc.mind;
+            if (!m) return '';
+            const facets = Engine.deriveMindFacetsV310 ? Engine.deriveMindFacetsV310(npc) : null;
+            const tr = m.traits || {};
+            const vals = m.values || {};
+            const ideo6 = m.ideology6 || {};
+            const locks = m.locks || {};
+            const scar = Math.round((m.affect && m.affect.integrityScar) || 0);
+            const presets = Object.values(Engine.MIND_PRESETS_V310 || {});
+            const redLinesCat = Object.values(Engine.MIND_RED_LINES_V310 || {});
+            const quirksCat = Object.values(Engine.MIND_QUIRKS_V310 || {});
+            const memTypes = Engine.MIND_MEMORY_TYPES_V310 || ['betrayal', 'victory', 'defeat', 'debt', 'gift', 'general'];
+            return `
+            <div class="border-t border-cyan-500/40 pt-3 space-y-3">
+              <div class="flex flex-wrap justify-between items-center gap-2">
+                <div class="text-xs font-bold text-cyan-300">🧠 แกนมนุษย์ v3.1 — ปรับบุคลิกภาพ ค่านิยม และจิตวิทยา (Player Lock ป้องกันระบบเขียนทับ)</div>
+                <div class="flex items-center gap-2 text-[11px]">
+                  <span class="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-cyan-200">EQ: <b>${facets ? facets.displayedEQ : '-'}</b> • คุณธรรมจริง: <b>${facets ? facets.effectiveIntegrity : (tr.integrity ?? 60)}</b></span>
+                  ${scar > 0 ? `<button id="btnMindClearScar" type="button" class="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-bold">🩹 ล้างรอยแผล (-${scar})</button>` : ''}
+                </div>
+              </div>
+
+              <div>
+                <div class="text-[11px] text-slate-400 mb-1.5">⚡ เทมเพลตบุคลิกสำเร็จรูป (One-Click Archetype Presets — กดแล้วล็อกและส่งผลทันที):</div>
+                <div class="flex flex-wrap gap-1.5">
+                  ${presets.map((pr) => `<button type="button" data-mind-preset="${pr.id}" class="px-2 py-1 rounded bg-slate-800 hover:bg-cyan-700 border border-slate-700 text-[11px] text-white font-semibold">${escapeHtml(pr.labelTh)}</button>`).join('')}
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                ${Object.keys(MIND_TRAIT_LABELS_TH_UI).map((tk) => `
+                  <div>
+                    <label class="text-[10px] text-slate-400 block">${MIND_TRAIT_LABELS_TH_UI[tk]} ${locks['trait.' + tk] ? '🔒' : ''}</label>
+                    <input id="inpMindTrait_${tk}" type="number" min="0" max="100" value="${Math.round(tr[tk] ?? 55)}" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-cyan-200" />
+                  </div>
+                `).join('')}
+              </div>
+
+              <details class="bg-slate-950/80 border border-slate-800 rounded-lg p-3 space-y-3">
+                <summary class="cursor-pointer text-xs font-bold text-indigo-300 select-none">🔬 โหมดจิตวิทยาเชิงลึก (Deep Psychology: ค่านิยม 8 ด้าน • เส้นแดง • นิสัย • อุดมการณ์ 6 แกน • ฝังความทรงจำ/อารมณ์)</summary>
+
+                <div class="pt-2 space-y-3">
+                  <div>
+                    <div class="text-[11px] font-bold text-sky-300 mb-1">🎯 ค่านิยม 8 ด้าน (Values — ปรับสัดส่วนรวมเป็น 100 อัตโนมัติเมื่อบันทึก)</div>
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      ${Object.keys(MIND_VALUE_LABELS_TH_UI).map((vk) => `
+                        <div>
+                          <label class="text-[10px] text-slate-400 block">${MIND_VALUE_LABELS_TH_UI[vk]}</label>
+                          <input id="inpMindVal_${vk}" type="number" min="1" max="100" value="${Math.round(vals[vk] ?? 12)}" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-sky-200" />
+                        </div>
+                      `).join('')}
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <div class="text-[11px] font-bold text-rose-300 mb-1">🚫 เส้นแดงทางศีลธรรม (Sacred Red Lines — เลือกได้สูงสุด 3 ข้อ)</div>
+                      <div class="space-y-1 max-h-36 overflow-y-auto bg-slate-900 p-2 rounded border border-slate-800">
+                        ${redLinesCat.map((rl) => `
+                          <label class="flex items-center gap-1.5 text-[11px] text-slate-200 cursor-pointer">
+                            <input type="checkbox" name="chkMindRedLine" value="${rl.id}" ${(m.redLines || []).includes(rl.id) ? 'checked' : ''} class="accent-rose-500" />
+                            <span>${escapeHtml(rl.labelTh)}</span>
+                          </label>
+                        `).join('')}
+                      </div>
+                    </div>
+                    <div>
+                      <div class="text-[11px] font-bold text-amber-300 mb-1">⚡ นิสัยเฉพาะตัว (Quirks — เลือกได้สูงสุด 2 ข้อ)</div>
+                      <div class="space-y-1 max-h-36 overflow-y-auto bg-slate-900 p-2 rounded border border-slate-800">
+                        ${quirksCat.map((qk) => `
+                          <label class="flex items-center gap-1.5 text-[11px] text-slate-200 cursor-pointer" title="${escapeAttr(qk.descTh || '')}">
+                            <input type="checkbox" name="chkMindQuirk" value="${qk.id}" ${(m.quirks || []).includes(qk.id) ? 'checked' : ''} class="accent-amber-500" />
+                            <span>${escapeHtml(qk.labelTh)}</span>
+                          </label>
+                        `).join('')}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div class="text-[11px] font-bold text-purple-300 mb-1">🧭 อุดมการณ์ 6 แกน (Ideology 6-Axis: -100 ถึง +100)</div>
+                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      ${Object.keys(MIND_IDEO6_LABELS_TH_UI).map((ik) => `
+                        <div>
+                          <label class="text-[10px] text-slate-400 block">${MIND_IDEO6_LABELS_TH_UI[ik]}</label>
+                          <input id="inpMindIdeo6_${ik}" type="number" min="-100" max="100" value="${Math.round(ideo6[ik] ?? 0)}" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-purple-200" />
+                        </div>
+                      `).join('')}
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+                    <div class="bg-slate-900 p-2.5 rounded border border-slate-800 space-y-2">
+                      <div class="text-[11px] font-bold text-emerald-300">🧠 ฝังความทรงจำเหตุการณ์ (Plant Episodic Memory)</div>
+                      <div class="grid grid-cols-3 gap-1.5">
+                        <select id="selMindMemType" class="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[11px] text-white">
+                          ${memTypes.map((mt) => `<option value="${mt}">${mt}</option>`).join('')}
+                        </select>
+                        <input id="inpMindMemValence" type="number" min="-100" max="100" value="-70" placeholder="Valence" class="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[11px] text-white" title="Valence (-100..+100)" />
+                        <input id="inpMindMemImp" type="number" min="10" max="100" value="85" placeholder="Imp" class="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[11px] text-white" title="Importance (10..100)" />
+                      </div>
+                      <input id="inpMindMemText" type="text" placeholder="ระบุเหตุการณ์ความทรงจำ เช่น เคยถูกหักหลังในศึกใหญ่..." class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[11px] text-white" />
+                      <button id="btnMindPlantMemory" type="button" class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold">+ ฝังความทรงจำ</button>
+                    </div>
+
+                    <div class="bg-slate-900 p-2.5 rounded border border-slate-800 space-y-2">
+                      <div class="text-[11px] font-bold text-amber-300">🌡️ ฉีดสภาวะอารมณ์ชั่วคราว (Inject Affect Delta)</div>
+                      <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        <div><label class="text-[9px] text-slate-400">Mood</label><input id="inpMindAffMood" type="number" value="0" class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[11px] text-white" /></div>
+                        <div><label class="text-[9px] text-slate-400">Stress</label><input id="inpMindAffStress" type="number" value="0" class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[11px] text-white" /></div>
+                        <div><label class="text-[9px] text-slate-400">Hubris</label><input id="inpMindAffHubris" type="number" value="0" class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[11px] text-white" /></div>
+                        <div><label class="text-[9px] text-slate-400">Paranoia</label><input id="inpMindAffParanoia" type="number" value="0" class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[11px] text-white" /></div>
+                      </div>
+                      <button id="btnMindInjectAffect" type="button" class="px-2.5 py-1 rounded bg-amber-700 hover:bg-amber-600 text-white text-[11px] font-bold">⚡ ปรับอารมณ์ทันที</button>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>`;
+          })()}
+
           <div class="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-slate-800">
             <div class="flex flex-wrap gap-1.5">
               <button id="btnEditNpcDismiss" type="button" ${npc.retired || npc.statusState === 'arrested' || npc.statusState === 'exiled' ? 'disabled' : ''} class="px-2.5 py-1.5 rounded bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white text-xs font-bold">🔄 ปลด/หาคนแทน (Dismiss & Succession)</button>
@@ -4381,11 +4796,62 @@
       showToast(`👤 สร้างตัวละครใหม่ตามภูมิภาค: ${created.name} (${created.stateId})`);
     });
 
+    container.querySelectorAll('button[data-mind-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const presetId = btn.getAttribute('data-mind-preset');
+        if (!presetId || !Engine.Mind) return;
+        captureEditUndoSnapshot(`ปรับบุคลิก ${npc.name} เป็น ${presetId}`);
+        Engine.Mind.applyPreset(world, npc, presetId, true);
+        renderEditCenter();
+        showToast(`🧠 ปรับแกนมนุษย์ของ ${npc.name} เป็นเทมเพลต ${Engine.MIND_PRESETS_V310?.[presetId]?.labelTh || presetId} และล็อกค่าเรียบร้อย`);
+      });
+    });
+
+    document.getElementById('btnMindClearScar')?.addEventListener('click', () => {
+      if (!Engine.Mind) return;
+      captureEditUndoSnapshot(`ล้างรอยแผลทางศีลธรรมของ ${npc.name}`);
+      Engine.Mind.clearIntegrityScar(world, npc);
+      renderEditCenter();
+      showToast(`🩹 ล้างรอยแผลทางศีลธรรมของ ${npc.name} เรียบร้อยแล้ว`);
+    });
+
+    document.getElementById('btnMindPlantMemory')?.addEventListener('click', () => {
+      if (!Engine.Mind) return;
+      const type = document.getElementById('selMindMemType')?.value || 'general';
+      const valence = Engine.sanitizeEditNumber(document.getElementById('inpMindMemValence')?.value, -70, -100, 100, true);
+      const importance = Engine.sanitizeEditNumber(document.getElementById('inpMindMemImp')?.value, 85, 10, 100, true);
+      const text = (document.getElementById('inpMindMemText')?.value || '').trim().slice(0, 180) || `เหตุการณ์ความทรงจำ (${type})`;
+      captureEditUndoSnapshot(`ฝังความทรงจำให้ ${npc.name}`);
+      Engine.Mind.plantMemory(world, npc, { type, valence, importance, text });
+      npc.cooldownUntilTick = 0;
+      renderEditCenter();
+      showToast(`🧠 ฝังความทรงจำใหม่ (${type}) ให้ ${npc.name} เรียบร้อยแล้ว`);
+    });
+
+    document.getElementById('btnMindInjectAffect')?.addEventListener('click', () => {
+      if (!Engine.Mind) return;
+      const delta = {
+        mood: Engine.sanitizeEditNumber(document.getElementById('inpMindAffMood')?.value, 0, -100, 100, true),
+        stress: Engine.sanitizeEditNumber(document.getElementById('inpMindAffStress')?.value, 0, -100, 100, true),
+        hubris: Engine.sanitizeEditNumber(document.getElementById('inpMindAffHubris')?.value, 0, -100, 100, true),
+        paranoia: Engine.sanitizeEditNumber(document.getElementById('inpMindAffParanoia')?.value, 0, -100, 100, true)
+      };
+      captureEditUndoSnapshot(`ปรับอารมณ์ของ ${npc.name}`);
+      Engine.Mind.injectAffect(world, npc, delta);
+      renderEditCenter();
+      showToast(`🌡️ ปรับสภาวะอารมณ์ของ ${npc.name} ทันทีเรียบร้อยแล้ว`);
+    });
+
     document.getElementById('btnSaveNpcEdit')?.addEventListener('click', () => {
+      captureEditUndoSnapshot(`แก้ไขตัวละคร ${npc.name}`);
+      const prevIntel = npc.intelligence;
+      const prevAmb = npc.personality.ambition;
       npc.age = Engine.sanitizeEditNumber(document.getElementById('inpNpcAge').value, npc.age, 16, 110, true);
-      npc.intelligence = Engine.sanitizeEditNumber(document.getElementById('inpNpcIntel').value, npc.intelligence, 0, 100, true);
-      npc.personality.ambition = Engine.sanitizeEditNumber(document.getElementById('inpNpcAmbition').value, npc.personality.ambition, 0, 100, true);
-      npc.ambition = npc.personality.ambition;
+      const topIntel = Engine.sanitizeEditNumber(document.getElementById('inpNpcIntel').value, npc.intelligence, 0, 100, true);
+      const topAmb = Engine.sanitizeEditNumber(document.getElementById('inpNpcAmbition').value, npc.personality.ambition, 0, 100, true);
+      npc.intelligence = topIntel;
+      npc.personality.ambition = topAmb;
+      npc.ambition = topAmb;
       npc.meritScore = Engine.sanitizeEditNumber(document.getElementById('inpNpcMerit').value, npc.meritScore, 0, 100, true);
       npc.knowledge.military = Engine.sanitizeEditNumber(document.getElementById('inpKnowMil').value, npc.knowledge.military, 0, 100, true);
       npc.knowledge.logistics = Engine.sanitizeEditNumber(document.getElementById('inpKnowLog').value, npc.knowledge.logistics, 0, 100, true);
@@ -4398,6 +4864,41 @@
       }
       const facVal = (document.getElementById('inpEditNpcFaction')?.value || npc.faction || '').trim().slice(0, 80) || npc.faction;
       const ideoVal = (document.getElementById('inpEditNpcIdeology')?.value || npc.politicalIdeology || '').trim().slice(0, 80) || npc.politicalIdeology;
+
+      // Collect Human Core v3.1 fields
+      const mindTraits = {};
+      if (npc.mind) {
+        Object.keys(MIND_TRAIT_LABELS_TH_UI).forEach((tk) => {
+          const el = document.getElementById(`inpMindTrait_${tk}`);
+          if (el) {
+            mindTraits[tk] = Engine.sanitizeEditNumber(el.value, npc.mind.traits?.[tk] ?? 55, 0, 100, true);
+          }
+        });
+        if (topIntel !== prevIntel) mindTraits.intelligence = topIntel;
+        else if (mindTraits.intelligence !== undefined) npc.intelligence = mindTraits.intelligence;
+        if (topAmb !== prevAmb) mindTraits.ambition = topAmb;
+        else if (mindTraits.ambition !== undefined) {
+          npc.personality.ambition = mindTraits.ambition;
+          npc.ambition = mindTraits.ambition;
+        }
+      }
+      const mindValues = {};
+      if (npc.mind) {
+        Object.keys(MIND_VALUE_LABELS_TH_UI).forEach((vk) => {
+          const el = document.getElementById(`inpMindVal_${vk}`);
+          if (el) mindValues[vk] = Engine.sanitizeEditNumber(el.value, npc.mind.values?.[vk] ?? 12, 1, 100, true);
+        });
+      }
+      const mindRedLines = Array.from(container.querySelectorAll('input[name="chkMindRedLine"]:checked')).map((el) => el.value).slice(0, 3);
+      const mindQuirks = Array.from(container.querySelectorAll('input[name="chkMindQuirk"]:checked')).map((el) => el.value).slice(0, 2);
+      const mindIdeology6 = {};
+      if (npc.mind) {
+        Object.keys(MIND_IDEO6_LABELS_TH_UI).forEach((ik) => {
+          const el = document.getElementById(`inpMindIdeo6_${ik}`);
+          if (el) mindIdeology6[ik] = Engine.sanitizeEditNumber(el.value, npc.mind.ideology6?.[ik] ?? 0, -100, 100, true);
+        });
+      }
+
       Engine.applyPlayerEditCascade(world, 'npc', npc.id, {
         faction: facVal,
         politicalIdeology: ideoVal,
@@ -4406,10 +4907,15 @@
         politicalPower: Engine.sanitizeEditNumber(document.getElementById('inpEditNpcPolPow')?.value, npc.politicalPower ?? 60, 0, 100, true),
         militaryInfluence: Engine.sanitizeEditNumber(document.getElementById('inpEditNpcMilInf')?.value, npc.militaryInfluence ?? 60, 0, 100, true),
         loyalty: Engine.sanitizeEditNumber(document.getElementById('inpEditNpcLoyalty')?.value, npc.loyalty ?? 75, 0, 100, true),
-        reputation: Engine.sanitizeEditNumber(document.getElementById('inpEditNpcRep')?.value, npc.reputation ?? 70, 0, 100, true)
+        reputation: Engine.sanitizeEditNumber(document.getElementById('inpEditNpcRep')?.value, npc.reputation ?? 70, 0, 100, true),
+        mindTraits: Object.keys(mindTraits).length > 0 ? mindTraits : undefined,
+        mindValues: Object.keys(mindValues).length > 0 ? mindValues : undefined,
+        mindRedLines: npc.mind ? mindRedLines : undefined,
+        mindQuirks: npc.mind ? mindQuirks : undefined,
+        mindIdeology6: Object.keys(mindIdeology6).length > 0 ? mindIdeology6 : undefined
       });
       renderEditCenter();
-      showToast(`✅ บันทึกข้อมูล ${npc.name} และอัปเดตผลกระทบเชื่อมโยง (Cascade) เรียบร้อยแล้ว`);
+      showToast(`✅ บันทึกข้อมูลและแกนมนุษย์ของ ${npc.name} พร้อมล็อกค่า (Player Lock + Cascade) เรียบร้อยแล้ว`);
     });
     document.getElementById('btnEditNpcDismiss')?.addEventListener('click', () => {
       const res = Engine.handleNPCSuccession(world, npc, 'dismissed', 'ถูกปลดผ่าน Edit Hub');
@@ -4703,7 +5209,7 @@
 
     document.getElementById('btnNewAlliance')?.addEventListener('click', () => {
       const validIds = Object.keys(world.states || {}).filter((id) => world.states[id] && !world.states[id].isExiled);
-      const defaultMembers = ['TH', 'US'].filter((id) => world.states[id] && !world.states[id].isExiled);
+      const defaultMembers = Object.keys(world.states).sort().filter((id) => world.states[id] && !world.states[id].isExiled).slice(0, 2);
       const members = defaultMembers.length >= 2 ? defaultMembers : validIds.slice(0, 2);
       world.alliances.push({
         id: 'ALLIANCE_CUSTOM_' + (++world.nextId),
@@ -4722,7 +5228,7 @@
 
 
   function renderEditIntelligenceAndCovert(container, q) {
-    Engine.ensureDiplomacyAndIntelV200(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
     const stateList = Object.values(world.states);
     const spId = uiState.selectedIntelSponsor || 'US';
     const tgId = uiState.selectedIntelTarget || 'CN';
@@ -4859,9 +5365,7 @@
             <div>เกษียณอายุสะสม: <b class="text-amber-400">${world.metrics.retirements}</b></div>
             <div>เสียชีวิตตามวัยสะสม: <b class="text-rose-400">${world.metrics.deaths}</b></div>
           </div>
-          <button id="btnTriggerAnnualRecruitmentNow" class="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow">
-            🎓 จัดสอบคัดเลือกและรับสมัครบุคลากรใหญ่ประจำปีทันที (Grand Intake)
-          </button>
+
         </div>
       </div>
     `;
@@ -4889,21 +5393,7 @@
       });
     });
 
-    document.getElementById('btnTriggerAnnualRecruitmentNow')?.addEventListener('click', () => {
-      const rng = new Engine.SeededRNG(Date.now());
-      Object.keys(world.states).forEach((stId) => {
-        Engine.generateContextualNPC(world, rng, {
-          stateId: stId,
-          age: 22,
-          track: 'military',
-          positionId: 'JUNIOR_OFFICER'
-        });
-        world.metrics.recruitments++;
-      });
-      renderEditCenter();
-      renderTopBar();
-      showToast('🎓 รับสมัครนายทหารและเจ้าหน้าที่รุ่นใหม่เข้าสู่ระบบราชการครบทุกรัฐแล้ว!');
-    });
+
   }
 
   // =========================================================================
@@ -5008,7 +5498,7 @@
 
   function renderRichChronicleItemHtmlV220(ev) {
     if (!ev) return '';
-    if (Engine.enrichChronicleEventV220) Engine.enrichChronicleEventV220(world, ev);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
     const isCombat = !!(ev.isCombatReport || ev.battleId || /BATTLE|WAR|CARRIER_OPS|THEATER_COMMAND|WAR_DISPATCH|BATTLE_AAR/.test(ev.category));
     const badgesHtml = (ev.quickBadges && ev.quickBadges.length > 0)
       ? `<div class="flex flex-wrap gap-1.5 pt-0.5">
@@ -5261,7 +5751,7 @@
     box.querySelectorAll('[data-gen-special-report]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const fmtId = btn.getAttribute('data-gen-special-report') || 'AUTO';
-        const targetUri = uiState.watchEntityFilter || ((world.trackedEntities && world.trackedEntities[0]) || 'state:TH');
+        const targetUri = uiState.watchEntityFilter || ((world.trackedEntities && world.trackedEntities[0]) || 'world:WORLD');
         if (Engine.generateSpecialChronicleReportV220) {
           const res = Engine.generateSpecialChronicleReportV220(world, fmtId, targetUri);
           if (res && res.ok && res.entry) {
@@ -5386,7 +5876,7 @@
         ? `<div class="text-xs text-slate-400">ยังไม่มีสงครามเปิดฉาก สามารถกดปุ่มจำลองสงครามหลายแนวรบด้านขวาเพื่อดูระบบคำนวณศักยภาพแต่ละแนวรบได้ทันที</div>`
         : world.wars
             .map((w) => {
-              Engine.ensureWarMultiFronts(world, w);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
               const atk = w.attackerPotential || Engine.calculateStateCombatPotential(world, w.attackerId);
               const def = w.defenderPotential || Engine.calculateStateCombatPotential(world, w.defenderId);
               return `
@@ -5588,7 +6078,7 @@
     }
 
     const filtered = evsByGroup.filter((c) => {
-      if (Engine.enrichChronicleEventV220) Engine.enrichChronicleEventV220(world, c);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
       if (filterCat !== 'ALL') {
         const allowed = catGroups[filterCat] || [filterCat];
         if (!allowed.includes(c.category) && c.category !== filterCat) return false;
@@ -5844,7 +6334,7 @@
 
   function buildEntityTokenDictionary() {
     if (_cachedLinkTokens && _cachedLinkTick === world.tick) return _cachedLinkTokens;
-    Engine.ensureWorldEntityGraph(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
     const tokens = [];
 
     // 1. States (full name, Thai name part, shortName)
@@ -5954,8 +6444,8 @@
     const box = document.getElementById('entityPageContainer');
     if (!box) return;
 
-    Engine.ensureWorldEntityGraph(world);
-    const resolved = Engine.resolveEntity(world, uiState.currentEntityUri || 'state:TH');
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
+    const resolved = Engine.resolveEntity(world, uiState.currentEntityUri || 'world:WORLD');
     uiState.currentEntityUri = resolved.uri;
     const crumbs = Engine.getEntityBreadcrumbs(world, resolved.uri);
 
@@ -6247,7 +6737,7 @@
                   <div>อิทธิพลกลุ่มทุน: <b class="text-emerald-300">${pp.businessInfluence || 55}%</b></div>
                   <div>ความตึงเครียดชนชั้นนำ: <b class="text-purple-300">${100 - (pp.eliteSupport || 70)}%</b></div>
                 </div>
-                ${st.underground ? `<div class="p-2 rounded bg-rose-950/40 border border-rose-500/30 text-[11px] text-rose-200">🕵️ <b>เครือข่ายใต้ดิน (Authoritarian Underground):</b> ขบวนการต่อต้าน ${st.underground.dissidentNetwork}% • แผนลับในกองทัพ ${st.underground.militaryPlotLevel}% • ทุนต่างชาติ $${st.underground.foreignFundingB}B</div>` : ''}
+                ${st.underground ? `<div class="p-2 rounded bg-rose-950/40 border border-rose-500/30 text-[11px] text-rose-200">🕵️ <b>เครือข่ายใต้ดิน (Authoritarian Underground):</b> ขบวนการต่อต้าน ${st.underground.dissidentNetwork}% • แผนลับในกองทัพ ${st.underground.militaryPlotLevel}% • ทุนต่างชาติ $${st.underground.secretFundingB ?? st.underground.foreignFundingB ?? 0}B</div>` : ''}
                 ${st.democracyState ? `<div class="p-2 rounded bg-sky-950/40 border border-sky-500/30 text-[11px] text-sky-200">🗳️ <b>ระบบประชาธิปไตย & รัฐบาลผสม:</b> เสถียรภาพพรรคร่วม ${st.democracyState.coalitionStability}% • เลือกตั้งครั้งถัดไป ค.ศ. ${st.democracyState.nextElectionYear}</div>` : ''}
                 <div class="space-y-1 pt-1">
                   ${facs.map((f) => `<div class="flex justify-between items-center bg-slate-950 px-2 py-1 rounded border border-slate-800">
@@ -6268,7 +6758,7 @@
                   <div>ยานยนต์: <b>${ind9.vehicleIndustry || 72}</b></div>
                   <div>อิเล็กทรอนิกส์: <b>${ind9.electronics || 75}</b></div>
                   <div>ชิป/เซมิฯ: <b class="text-cyan-300">${ind9.semiconductor || 68}</b></div>
-                  <div>พลังงาน: <b class="text-amber-300">${ind9.energy || 72}</b></div>
+                  <div>พลังงาน: <b class="text-amber-300">${ind9.energyIndustry ?? ind9.energy ?? 72}</b></div>
                   <div>เคมีภัณฑ์: <b>${ind9.chemicalIndustry || 70}</b></div>
                 </div>
                 <div class="grid grid-cols-4 gap-1 bg-slate-950 p-2 rounded border border-slate-800 text-[10px]">
@@ -6277,13 +6767,13 @@
                   <div>⛏️Coal: <b>${res12.coal || 50}</b></div>
                   <div>⚙️Iron: <b>${res12.iron || 50}</b></div>
                   <div>🔌Cu: <b>${res12.copper || 50}</b></div>
-                  <div>💎Rare: <b>${res12.rareEarth || 50}</b></div>
+                  <div>💎Rare: <b>${res12.rareEarths ?? res12.rareEarth ?? 50}</b></div>
                   <div>☢️U: <b>${res12.uranium || 40}</b></div>
-                  <div>🌾Food: <b>${res12.food || 70}</b></div>
+                  <div>🌾Food: <b>${res12.foodGrain ?? res12.food ?? 70}</b></div>
                   <div>💧H2O: <b>${res12.water || 75}</b></div>
                   <div>🌲Wood: <b>${res12.timber || 60}</b></div>
                   <div>📟Chip: <b>${res12.semiconductors || 60}</b></div>
-                  <div>🧪Chem: <b>${res12.industrialChemicals || 65}</b></div>
+                  <div>🧪Chem: <b>${res12.chemicals ?? res12.industrialChemicals ?? 65}</b></div>
                 </div>
               </div>
 
@@ -6315,7 +6805,7 @@
               </div>
             </div>
             ${(() => {
-              Engine.ensurePoliticalSimulationV200(world, st);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
               const net = Engine.analyzeStatePowerNetwork(world, st.id);
               const king = net?.kingmakerNpcId ? world.npcs[net.kingmakerNpcId] : null;
               const riv = net?.topRivalNpcId ? world.npcs[net.topRivalNpcId] : null;
@@ -6355,23 +6845,23 @@
                 </div>
               </div>
               ${(() => {
-                if (Engine.ensureGlobalFinanceAndCurrencyV210) Engine.ensureGlobalFinanceAndCurrencyV210(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
                 const cb = st.centralBank || {};
                 const sd = st.sovereignDebt || {};
                 const cbGov = cb.governorId ? world.npcs[cb.governorId] : null;
                 return `
                 <div class="bg-slate-900/90 border border-amber-500/40 rounded-xl p-4 space-y-2.5 text-xs mt-3">
                   <div class="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800 pb-1.5">
-                    <h4 class="font-bold text-amber-300">🏦 ระบบธนาคารกลาง อัตราดอกเบี้ย ค่าเงิน และหนี้สาธารณะ (${cb.name || st.shortName})</h4>
+                    <h4 class="font-bold text-amber-300">🏦 ระบบธนาคารกลาง อัตราดอกเบี้ย ค่าเงิน และหนี้สาธารณะ (${cb.bankName || cb.name || st.shortName})</h4>
                     <button type="button" data-jump-main-tab="finance" data-jump-state="${st.id}" class="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-bold text-[11px]">🏦 เปิดหน้าต่างธนาคารกลาง & สงครามค่าเงินเต็มรูปแบบ ➔</button>
                   </div>
                   <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-center">
                     <div class="bg-slate-950 p-2 rounded border border-slate-800"><div class="text-[10px] text-slate-400">สกุลเงิน / อัตราแลกเปลี่ยน</div><div class="font-bold text-emerald-400">${cb.currencyCode || 'USD'} (${cb.exchangeRateVsUSD || 1}/USD)</div></div>
-                    <div class="bg-slate-950 p-2 rounded border border-slate-800"><div class="text-[10px] text-slate-400">ดัชนีความแข็งค่า</div><div class="font-bold ${cb.currencyStrengthIndex < 88 ? 'text-rose-400' : 'text-sky-300'}">${cb.currencyStrengthIndex || 100} / 100</div></div>
+                    <div class="bg-slate-950 p-2 rounded border border-slate-800"><div class="text-[10px] text-slate-400">ดัชนีความแข็งค่า</div><div class="font-bold ${(cb.exchangeRateIndex ?? cb.currencyStrengthIndex ?? 100) < 88 ? 'text-rose-400' : 'text-sky-300'}">${cb.exchangeRateIndex ?? cb.currencyStrengthIndex ?? 100} / 100</div></div>
                     <div class="bg-slate-950 p-2 rounded border border-slate-800"><div class="text-[10px] text-slate-400">ดอกเบี้ยนโยบาย / เงินเฟ้อ</div><div class="font-bold text-amber-300">${cb.interestRatePct || 3.5}% / ${cb.inflationPct || 2.5}%</div></div>
-                    <div class="bg-slate-950 p-2 rounded border border-slate-800"><div class="text-[10px] text-slate-400">ทุนสำรอง FX / ทองคำ</div><div class="font-bold text-teal-300">$${cb.fxReservesB || 50}B / ${cb.goldReservesTons || 100}t</div></div>
+                    <div class="bg-slate-950 p-2 rounded border border-slate-800"><div class="text-[10px] text-slate-400">ทุนสำรอง FX / ทองคำ</div><div class="font-bold text-teal-300">$${cb.fxReservesB || 50}B / ${cb.goldTonnes ?? cb.goldReservesTons ?? 100}t</div></div>
                     <div class="bg-slate-950 p-2 rounded border border-slate-800"><div class="text-[10px] text-slate-400">หนี้สาธารณะ (%GDP)</div><div class="font-bold ${sd.debtToGdpPct > 100 ? 'text-rose-400' : 'text-white'}">$${sd.totalDebtB || 100}B (${sd.debtToGdpPct || 60}%)</div></div>
-                    <div class="bg-slate-950 p-2 rounded border border-slate-800"><div class="text-[10px] text-slate-400">อันดับเครดิต / บอนด์ยีลด์</div><div class="font-bold text-purple-300">${sd.creditRating || 'A'} (${sd.bondYield10YPct || 4.0}%)</div></div>
+                    <div class="bg-slate-950 p-2 rounded border border-slate-800"><div class="text-[10px] text-slate-400">อันดับเครดิต / บอนด์ยีลด์</div><div class="font-bold text-purple-300">${sd.creditRating || 'A'} (${sd.bondYieldPct ?? sd.bondYield10YPct ?? 4.0}%)</div></div>
                   </div>
                   <div class="flex flex-wrap justify-between items-center gap-2 text-[11px] text-slate-300">
                     <div>ผู้ว่าการธนาคารกลาง: ${cbGov ? entLink(`person:${cbGov.id}`, `🏦 ${cbGov.name}`) : '-'} • ท่าทีการเงิน: <b class="text-sky-300">${cb.monetaryStance || 'NEUTRAL'}</b></div>
@@ -6480,7 +6970,7 @@
                   ${fac.logisticsHub ? '<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px]">📦 ชุมทางโลจิสติกส์</span>' : ''}
                 </div>
                 <div class="text-[11px] text-slate-300 pt-1">
-                  ⛏️ ผลผลิตทรัพยากรเด่น: น้ำมัน <b>${r.oil || 30}</b> • เหล็ก <b>${r.iron || 40}</b> • ชิป <b>${r.semiconductors || 40}</b> • อาหาร <b>${r.food || 65}</b>
+                  ⛏️ ผลผลิตทรัพยากรเด่น: น้ำมัน <b>${r.oil || 30}</b> • เหล็ก <b>${r.iron || 40}</b> • ชิป <b>${r.semiconductors || 40}</b> • อาหาร <b>${r.foodGrain ?? r.food ?? 65}</b>
                 </div>
               </div>
 
@@ -6581,6 +7071,8 @@
             </div>
           </div>
 
+          ${renderHumanCoreInspectorV310(n)}
+
           <!-- Patch v1.7.0 Deep Person Dossier: 4 Career Tracks, Character Attributes, Ideologies & Personal Relationships -->
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
             <div class="bg-slate-950 p-4 rounded-xl border border-purple-500/30 space-y-2">
@@ -6629,7 +7121,7 @@
 
           <!-- Patch v2.0.0 Personal Power Model 2.0 (Formal Power != Real Power & 6 Power Sources Breakdown) -->
           ${(() => {
-            Engine.ensureNPCPowerModelV200(world, n);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
             const ps = n.powerSources || {};
             return `
             <div class="bg-slate-950 p-4 rounded-xl border border-rose-500/40 space-y-3 text-xs">
@@ -6673,7 +7165,7 @@
     // 5. ARMY PAGE (Part 9 & Part 30: Sub-tabs Overview | Units | Command | Equipment | Logistics | Operations | History)
     // -----------------------------------------------------------------------
     else if (resolved.type === 'army') {
-      Engine.ensureDeepMilitaryGraphV150(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
       const ar = d;
       const st = world.states[ar.stateId];
       const cmd = ar.commanderId ? world.npcs[ar.commanderId] : null;
@@ -6890,7 +7382,7 @@
         </div>
       `;
     } else if (resolved.type === 'unit') {
-      Engine.ensureDeepMilitaryGraphV150(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
       const u = d;
       const st = world.states[u.stateId];
       const ar = world.armies[u.armyId];
@@ -6932,7 +7424,7 @@
     // 5B. NAVY PAGE (navy:<stateId> — Part 11) & AIR FORCE PAGE (airforce:<stateId> — Part 12)
     // -----------------------------------------------------------------------
     else if (resolved.type === 'navy') {
-      Engine.ensureDeepMilitaryGraphV150(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
       const nv = d;
       const st = world.states[nv.stateId];
       const cmd = nv.commanderId ? world.npcs[nv.commanderId] : null;
@@ -6995,7 +7487,7 @@
         </div>
       `;
     } else if (resolved.type === 'airforce') {
-      Engine.ensureDeepMilitaryGraphV150(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
       const af = d;
       const st = world.states[af.stateId];
       const cmd = af.commanderId ? world.npcs[af.commanderId] : null;
@@ -7048,7 +7540,7 @@
     // 6. CAMP / AIRBASE / FORWARD BASE PAGE (Part 10) & CARRIER PAGE (Part 13) & SHIP PAGE (Part 14)
     // -----------------------------------------------------------------------
     else if (resolved.type === 'camp') {
-      Engine.ensureDeepMilitaryGraphV150(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
       const cp = d;
       const st = world.states[cp.stateId];
       const cmd = cp.commanderId ? world.npcs[cp.commanderId] : null;
@@ -7117,7 +7609,7 @@
         </div>
       `;
     } else if (resolved.type === 'carrier') {
-      Engine.ensureDeepMilitaryGraphV150(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
       const csg = d;
       const st = world.states[csg.stateId];
       const adm = csg.commanderId ? world.npcs[csg.commanderId] : null;
@@ -7185,7 +7677,7 @@
         </div>
       `;
     } else if (resolved.type === 'ship_vessel') {
-      Engine.ensureDeepMilitaryGraphV150(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
       const sh = d;
       const st = world.states[sh.stateId];
       const cmd = sh.commanderId ? world.npcs[sh.commanderId] : null;
@@ -7486,7 +7978,7 @@
         </div>
       `;
         } else if (resolved.type === 'alliance') {
-      if ((!world.alliances || world.alliances.length === 0) && Engine.ensureLivingAlliancesAndResistanceV210) Engine.ensureLivingAlliancesAndResistanceV210(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
       const al = d;
       const catMeta = (Engine.ALLIANCE_CATEGORIES_V210 || {})[al.category] || { label: al.type };
       const targetSt = al.targetHegemonId ? world.states[al.targetHegemonId] : null;
@@ -7547,8 +8039,8 @@
       const sd = st.sovereignDebt || {};
       bodyHtml = `
         <div class="bg-slate-950 p-4 rounded-xl border border-amber-500/40 space-y-3 text-xs">
-          <div class="font-bold text-amber-300 text-sm">🏦 ${cb.name} — สกุลเงิน ${cb.currencyName} (${cb.currencyCode})</div>
-          <div>ดอกเบี้ยนโยบาย: <b>${cb.interestRatePct}%</b> • เงินเฟ้อ: <b>${cb.inflationPct}%</b> • ทุนสำรอง: <b>$${cb.fxReservesB}B</b> • ทองคำ: <b>${cb.goldReservesTons} ตัน</b> • หนี้สาธารณะ: <b>$${sd.totalDebtB}B (${sd.debtToGdpPct}% GDP, เครดิต ${sd.creditRating})</b></div>
+          <div class="font-bold text-amber-300 text-sm">🏦 ${cb.bankName || cb.name || 'ธนาคารกลาง'} — สกุลเงิน ${cb.currencyName} (${cb.currencyCode})</div>
+          <div>ดอกเบี้ยนโยบาย: <b>${cb.interestRatePct}%</b> • เงินเฟ้อ: <b>${cb.inflationPct}%</b> • ทุนสำรอง: <b>$${cb.fxReservesB}B</b> • ทองคำ: <b>${cb.goldTonnes ?? cb.goldReservesTons ?? 0} ตัน</b> • หนี้สาธารณะ: <b>$${sd.totalDebtB}B (${sd.debtToGdpPct}% GDP, เครดิต ${sd.creditRating})</b></div>
         </div>
       `;
     } else if (resolved.type === 'company') {
@@ -7645,7 +8137,7 @@
       `;
     } else if (resolved.type === 'government') {
       const st = d;
-      Engine.ensureStateParliamentAndStrategicStatus(world, st);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
       bodyHtml = `
         <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3 text-xs">
           <div>👑 รัฐ: ${entLink(`state:${st.id}`, `${st.flag || ''} ${st.name}`)} • ระบอบ: <b>${st.governmentType}</b></div>
@@ -7683,7 +8175,7 @@
           <div>👑 รัฐสังกัด: ${st ? entLink('state:' + st.id, (st.flag || '') + ' ' + st.name) : ri.stateId}</div>
           <div>🏙️ เมืองที่ตั้ง: ${city ? entLink('city:' + city.id, city.name) : ri.cityId}</div>
           <div>🔬 ประเภทสถาบัน: <b class="text-sky-300">${ri.type}</b> • สาขาเชี่ยวชาญ: <b class="text-emerald-300">${ri.specialty}</b></div>
-          <div>🏆 ชื่อเสียงวิชาการ (Prestige): <b class="text-amber-300">${ri.prestige}/100</b> • โบนัสแต้มวิจัย: <b>+${ri.researchOutput}/รอบ</b></div>
+          <div>🏆 โครงการสำเร็จ: <b class="text-amber-300">${ri.projectsCompleted ?? 0} โครงการ</b> • อัตราผลผลิตวิจัย: <b>${ri.outputRate ?? ri.researchOutput ?? 60}/100</b></div>
         </div>
       `;
     } else if (resolved.type === 'technology') {
@@ -7894,7 +8386,7 @@
   function renderMilitaryHub() {
     const box = document.getElementById('militaryHubBody');
     if (!box) return;
-    Engine.ensureDeepMilitaryGraphV150(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
 
     const sub = uiState.militaryHubSubTab || 'army';
     const stFilter = uiState.militaryHubStateFilter || 'ALL';
@@ -8223,7 +8715,7 @@
             (tc.participatingStates || []).forEach((sId) => {
               const sObj = world.states[sId];
               if (!sObj) return;
-              ['SUPREME_COMMANDER', 'ARMY_COMMANDER', 'NAVY_COMMANDER', 'AIRFORCE_COMMANDER'].forEach((rKey) => {
+              ['SUPREME_COMMANDER', 'ARMY_CHIEF', 'NAVY_CHIEF', 'AIR_FORCE_CHIEF'].forEach((rKey) => {
                 const nId = sObj.positions?.[rKey];
                 if (nId && world.npcs[nId] && !candidates.some((x) => x.id === nId)) {
                   candidates.push(world.npcs[nId]);
@@ -8377,7 +8869,7 @@
   function renderAlliancesWindow() {
     const box = document.getElementById('alliancesWindowBody');
     if (!box) return;
-    if ((!world.alliances || world.alliances.length === 0) && Engine.ensureLivingAlliancesAndResistanceV210) Engine.ensureLivingAlliancesAndResistanceV210(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
 
     const catFilter = uiState.allianceCategoryFilter || 'ALL';
     const categories = Engine.ALLIANCE_CATEGORIES_V210 || {};
@@ -8461,7 +8953,7 @@
           ${(al.recentActions && al.recentActions.length > 0) ? `
             <div class="bg-slate-950 p-2 rounded-lg border border-slate-800 text-[11px] space-y-1">
               <div class="font-bold text-amber-300">📜 ปฏิบัติการช่วยเหลือและเคลื่อนไหวล่าสุดของพันธมิตรนี้:</div>
-              ${al.recentActions.slice(0, 3).map((act) => `<div class="text-slate-300">• <span class="text-sky-400 font-mono">[${act.date}]</span> ${linkifySimulationText(act.text)}</div>`).join('')}
+              ${al.recentActions.slice(0, 3).map((act) => `<div class="text-slate-300">• <span class="text-sky-400 font-mono">[${act.date}]</span> ${linkifySimulationText(act.summary || act.text || '')}</div>`).join('')}
             </div>
           ` : ''}
         </div>
@@ -8514,7 +9006,7 @@
   function renderFinanceWindow() {
     const box = document.getElementById('financeWindowBody');
     if (!box) return;
-    if (Engine.ensureGlobalFinanceAndCurrencyV210) Engine.ensureGlobalFinanceAndCurrencyV210(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
 
     const gf = world.globalFinance || { reserveCurrencyShares: { USD: 54.5, EUR: 19.8, CNY: 9.2, Gold: 10.5, BRICS_LOCAL: 6.0 }, recentCurrencyOps: [] };
     const shares = gf.reserveCurrencyShares || {};
@@ -8584,11 +9076,11 @@
             <div class="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800 pb-2">
               <div>
                 <div class="text-[11px] font-bold text-emerald-300 uppercase">🏦 แผงควบคุมธนาคารกลางและนโยบายการเงิน (Central Bank Policy Console)</div>
-                <h3 class="text-base font-bold text-white mt-0.5">${selSt.flag || ''} ${selSt.name} — ${cb.name || 'ธนาคารกลาง'} (${cb.currencyCode})</h3>
+                <h3 class="text-base font-bold text-white mt-0.5">${selSt.flag || ''} ${selSt.name} — ${cb.bankName || cb.name || 'ธนาคารกลาง'} (${cb.currencyCode})</h3>
                 <div class="text-[11px] text-slate-300">
                   ผู้ว่าการธนาคารกลาง: ${cbGov ? entLink(`person:${cbGov.id}`, `🏦 ${cbGov.name}`, 'text-amber-300 font-bold hover:underline') : '-'}
                   • ท่าทีปัจจุบัน: <b class="text-sky-300">${cb.monetaryStance || 'NEUTRAL'}</b>
-                  ${cb.underSpeculativeAttack ? '<span class="ml-2 px-2 py-0.5 rounded bg-rose-600 text-white font-bold text-[10px]">⚠️ กำลังถูกโจมตีค่าเงิน!</span>' : ''}
+                  ${(Array.isArray(cb.underSpeculativeAttackBy) ? cb.underSpeculativeAttackBy.length > 0 : Boolean(cb.underSpeculativeAttack)) ? '<span class="ml-2 px-2 py-0.5 rounded bg-rose-600 text-white font-bold text-[10px]">⚠️ กำลังถูกโจมตีค่าเงิน!</span>' : ''}
                 </div>
               </div>
               <select id="selFinanceActiveState" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-bold">
@@ -8598,10 +9090,10 @@
 
             <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-center">
               <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800"><div class="text-[10px] text-slate-400">อัตราแลกเปลี่ยน</div><div class="font-bold text-emerald-400">${cb.exchangeRateVsUSD} ${cb.currencyCode}/$</div></div>
-              <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800"><div class="text-[10px] text-slate-400">ความแข็งค่าเงิน</div><div class="font-bold ${cb.currencyStrengthIndex < 88 ? 'text-rose-400' : 'text-sky-300'}">${cb.currencyStrengthIndex} / 100</div></div>
+              <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800"><div class="text-[10px] text-slate-400">ความแข็งค่าเงิน</div><div class="font-bold ${(cb.exchangeRateIndex ?? cb.currencyStrengthIndex ?? 100) < 88 ? 'text-rose-400' : 'text-sky-300'}">${cb.exchangeRateIndex ?? cb.currencyStrengthIndex ?? 100} / 100</div></div>
               <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800"><div class="text-[10px] text-slate-400">ดอกเบี้ยนโยบาย</div><div class="font-bold text-amber-300">${cb.interestRatePct}%</div></div>
               <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800"><div class="text-[10px] text-slate-400">อัตราเงินเฟ้อ</div><div class="font-bold ${cb.inflationPct > 6 ? 'text-rose-400' : 'text-white'}">${cb.inflationPct}%</div></div>
-              <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800"><div class="text-[10px] text-slate-400">ทุนสำรอง FX / ทองคำ</div><div class="font-bold text-teal-300">$${cb.fxReservesB}B / ${cb.goldReservesTons}t</div></div>
+              <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800"><div class="text-[10px] text-slate-400">ทุนสำรอง FX / ทองคำ</div><div class="font-bold text-teal-300">$${cb.fxReservesB}B / ${cb.goldTonnes ?? cb.goldReservesTons ?? 0}t</div></div>
               <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800"><div class="text-[10px] text-slate-400">หนี้สาธารณะ / เครดิต</div><div class="font-bold ${sd.debtToGdpPct > 105 ? 'text-rose-400' : 'text-purple-300'}">${sd.debtToGdpPct}% GDP (${sd.creditRating})</div></div>
             </div>
 
@@ -8609,9 +9101,9 @@
               <div class="font-bold text-slate-200">📜 โครงสร้างหนี้สาธารณะและเจ้าหนี้พันธบัตรระหว่างประเทศของ ${selSt.name}:</div>
               <div class="text-[11px] text-slate-300">
                 หนี้สาธารณะรวม: <b class="text-white">$${sd.totalDebtB}B (${sd.debtToGdpPct}% ของ GDP)</b>
-                • ถือครองในประเทศ: <b>$${sd.domesticHeldB}B</b>
-                • ต่างชาติถือครอง: <b class="text-amber-300">$${sd.foreignHeldB}B</b>
-                • อัตราผลตอบแทนพันธบัตร 10 ปี (Bond Yield): <b class="text-rose-300">${sd.bondYield10YPct}%</b>
+                • ถือครองในประเทศ: <b>$${sd.domesticHeldB ?? Math.max(0, +(Number(sd.totalDebtB || 0) - Object.values(sd.foreignCreditors || {}).reduce((a, v) => a + Number(v || 0), 0)).toFixed(1))}B</b>
+                • ต่างชาติถือครอง: <b class="text-amber-300">$${sd.foreignHeldB ?? +(Object.values(sd.foreignCreditors || {}).reduce((a, v) => a + Number(v || 0), 0)).toFixed(1)}B</b>
+                • อัตราผลตอบแทนพันธบัตร 10 ปี (Bond Yield): <b class="text-rose-300">${sd.bondYieldPct ?? sd.bondYield10YPct ?? 4.0}%</b>
               </div>
               <div class="text-[11px] text-slate-400">
                 เจ้าหนี้พันธบัตรรายใหญ่: ${Object.entries(sd.foreignCreditors || {}).map(([cId, amt]) => `${entLink(`state:${cId}`, `${world.states[cId]?.flag || ''} ${world.states[cId]?.name || cId}`, 'text-sky-400 font-bold hover:underline')} ($${amt}B)`).join(' • ') || 'ไม่มีเจ้าหนี้ต่างชาติรายใหญ่'}
@@ -8628,7 +9120,7 @@
             <div class="border-t border-slate-800 pt-2 space-y-1">
               <div class="font-bold text-amber-300">📜 บันทึกปฏิบัติการสงครามค่าเงินล่าสุด:</div>
               <div class="max-h-36 overflow-y-auto space-y-1">
-                ${(gf.recentCurrencyOps || []).slice(0, 5).map((op) => `<div class="p-1.5 bg-slate-950 rounded border border-slate-800 text-[11px]"><span class="text-sky-400 font-mono">[${op.date}]</span> ${linkifySimulationText(op.text)}</div>`).join('') || '<div class="text-slate-500">ยังไม่มีปฏิบัติการสงครามค่าเงิน</div>'}
+                ${(gf.recentCurrencyOps || []).slice(0, 5).map((op) => `<div class="p-1.5 bg-slate-950 rounded border border-slate-800 text-[11px]"><span class="text-sky-400 font-mono">[${op.date}]</span> ${linkifySimulationText(op.summary || op.text || '')}</div>`).join('') || '<div class="text-slate-500">ยังไม่มีปฏิบัติการสงครามค่าเงิน</div>'}
               </div>
             </div>
           </div>
@@ -8665,15 +9157,15 @@
                     <tr class="hover:bg-slate-800/60 cursor-pointer" data-select-finance-state="${s.id}">
                       <td class="py-2 px-2 font-bold text-white">${s.flag || ''} ${s.name}</td>
                       <td class="py-2 px-2">
-                        <div class="text-slate-200 font-semibold">${c.name || '-'}</div>
+                        <div class="text-slate-200 font-semibold">${c.bankName || c.name || '-'}</div>
                         <div class="text-[10px] text-slate-400">ผู้ว่าการ: ${g ? g.name : '-'}</div>
                       </td>
                       <td class="py-2 px-2 font-mono text-emerald-400"><b>${c.currencyCode}</b> (${c.exchangeRateVsUSD})</td>
-                      <td class="py-2 px-2 text-center font-bold ${c.currencyStrengthIndex < 88 ? 'text-rose-400' : 'text-sky-300'}">${c.currencyStrengthIndex}/100</td>
+                      <td class="py-2 px-2 text-center font-bold ${(c.exchangeRateIndex ?? c.currencyStrengthIndex ?? 100) < 88 ? 'text-rose-400' : 'text-sky-300'}">${c.exchangeRateIndex ?? c.currencyStrengthIndex ?? 100}/100</td>
                       <td class="py-2 px-2 text-center font-mono text-amber-300">${c.interestRatePct}% / ${c.inflationPct}%</td>
-                      <td class="py-2 px-2 text-center font-mono text-teal-300">$${c.fxReservesB}B / ${c.goldReservesTons}t</td>
+                      <td class="py-2 px-2 text-center font-mono text-teal-300">$${c.fxReservesB}B / ${c.goldTonnes ?? c.goldReservesTons ?? 0}t</td>
                       <td class="py-2 px-2 text-center font-mono ${d.debtToGdpPct > 105 ? 'text-rose-400 font-bold' : 'text-white'}">$${d.totalDebtB}B (${d.debtToGdpPct}%)</td>
-                      <td class="py-2 px-2 text-center font-bold text-purple-300">${d.creditRating} (${d.bondYield10YPct}%)</td>
+                      <td class="py-2 px-2 text-center font-bold text-purple-300">${d.creditRating} (${d.bondYieldPct ?? d.bondYield10YPct ?? 4.0}%)</td>
                       <td class="py-2 px-2 text-[11px] text-slate-300">${creds || 'ในประเทศ'}</td>
                     </tr>
                   `;
@@ -8693,8 +9185,14 @@
     });
 
     document.getElementById('inpFinanceStateSearch')?.addEventListener('input', (e) => {
+      const caret = e.target.selectionStart ?? e.target.value.length;
       uiState.financeSearch = e.target.value;
       renderFinanceWindow();
+      const refreshed = document.getElementById('inpFinanceStateSearch');
+      if (refreshed) {
+        refreshed.focus();
+        try { refreshed.setSelectionRange(caret, caret); } catch (_) {}
+      }
     });
 
     box.querySelectorAll('[data-select-finance-state]').forEach((row) => {
@@ -8762,7 +9260,7 @@
   function renderSummitWindow() {
     const box = document.getElementById('summitWindowBody');
     if (!box) return;
-    if (Engine.ensureWorldSystemsV230) Engine.ensureWorldSystemsV230(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
 
     const sub = uiState.summitSubTab || 'summit';
     const statesList = Object.values(world.states).filter((s) => s && !s.isExiled);
@@ -9285,12 +9783,12 @@
   function renderLegislationWindow() {
     const box = document.getElementById('legislationWindowBody');
     if (!box) return;
-    if (Engine.ensureWorldSystemsV230) Engine.ensureWorldSystemsV230(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
 
     const sub = uiState.legislationSubTab || 'bills';
     const statesList = Object.values(world.states).filter((s) => s && !s.isExiled);
     if (!uiState.legislationSelectedStateId || !world.states[uiState.legislationSelectedStateId]) {
-      uiState.legislationSelectedStateId = statesList[0]?.id || 'TH';
+      uiState.legislationSelectedStateId = statesList[0]?.id || null;
     }
     const selSt = world.states[uiState.legislationSelectedStateId] || statesList[0];
     const legGlobal = world.legislationV230 || { activeBills: [], enactedLaws: [], executivePolicies: [], retaliations: [], regimeShifts: [], foreignInterferences: [] };
@@ -9598,35 +10096,9 @@
           }).join('')}
         </div>
 
-        <!-- Regime Struggle & Retaliation Trigger Console -->
-        <div class="bg-slate-900/95 border border-rose-500/40 rounded-2xl p-4 space-y-3 text-xs">
-          <div class="font-bold text-rose-300 text-sm">🔥 ศูนย์จำลองการตอบโต้ของผู้เสียผลประโยชน์ & การแทรกแซงเปลี่ยนระบอบ (Retaliation & Regime Change Console)</div>
-          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
-            <div>
-              <label class="text-slate-400 block mb-1">ประเทศเป้าหมาย:</label>
-              <select id="selRegimeTargetState" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-bold">
-                ${statesList.map((s) => `<option value="${s.id}" ${s.id === selSt.id ? 'selected' : ''}>${s.flag || ''} ${s.name} (${s.regimeCategory})</option>`).join('')}
-              </select>
-            </div>
-            <div>
-              <label class="text-slate-400 block mb-1">ระบอบใหม่ที่ต้องการผลักดัน:</label>
-              <select id="selRegimeTargetType" class="w-full bg-slate-950 border border-rose-500/40 rounded-lg px-2.5 py-1.5 text-amber-300 font-bold">
-                <option value="Democracy">🗳️ ประชาธิปไตยรัฐสภา (Democracy)</option>
-                <option value="Oligarchy">💼 คณาธิปไตย / ทุนนิยมผูกขาด (Oligarchy)</option>
-                <option value="Military_Junta">🪖 รัฐบาลทหาร / อำนาจนิยมกองทัพ (Military Junta)</option>
-                <option value="Authoritarian">🛡️ อำนาจนิยมเบ็ดเสร็จ (Authoritarian)</option>
-                <option value="One_Party">🚩 รัฐพรรคเดียวเทคโนแครต (One-Party State)</option>
-              </select>
-            </div>
-            <div>
-              <label class="text-slate-400 block mb-1">มหาอำนาจผู้หนุนหลัง (Proxy):</label>
-              <select id="selRegimeSponsor" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sky-300 font-bold">
-                <option value="">ภายในประเทศล้วน</option>
-                ${superpowers.map((sp) => `<option value="${sp.id}">${sp.flag || ''} ${sp.name}</option>`).join('')}
-              </select>
-            </div>
-            <div class="text-[11px] text-slate-400">🤖 การตอบโต้และการเปลี่ยนระบอบเกิดขึ้นเองตามแรงกดดันทางการเมือง</div>
-          </div>
+        <!-- Pure Observer Regime Dynamics Notice -->
+        <div class="bg-slate-900/95 border border-rose-500/30 rounded-2xl p-3 text-xs text-slate-300">
+          🤖 <b class="text-rose-300">พลวัตการตอบโต้และการเปลี่ยนระบอบ:</b> เกิดขึ้นโดยอัตโนมัติตามแรงกดดันทางการเมือง เศรษฐกิจ และความสมดุลอำนาจภายในแต่ละรัฐ (หากต้องการทดลองตั้งค่าโลก ใช้ศูนย์แก้ไขโลก Edit Hub)
         </div>
 
         <!-- Live Retaliation Feed (NPCs, Corporations, Foreign Powers) -->
@@ -10127,7 +10599,7 @@
     const box = document.getElementById('shadowWindowBody');
     if (!box || !world) return;
     if (typeof Engine.ensureWorldSystemsV240 === 'function') {
-      Engine.ensureWorldSystemsV240(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
     }
 
     const sub = uiState.shadowSubTab || 'disaster';
@@ -10617,7 +11089,7 @@
 
   function openFamilyTreeModalV250(npcId = null, houseId = null) {
     if (typeof Engine.ensureWorldSystemsV250 === 'function') {
-      Engine.ensureWorldSystemsV250(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
     }
     const houses = (world.kinV250 && world.kinV250.houses) || {};
     let focusNpc = npcId && world.npcs ? world.npcs[npcId] : null;
@@ -10781,7 +11253,7 @@
     const box = document.getElementById('kinWindowBody');
     if (!box) return;
     if (typeof Engine.ensureWorldSystemsV250 === 'function') {
-      Engine.ensureWorldSystemsV250(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
     }
 
     const sub = uiState.kinSubTab || 'dynasty';
@@ -11250,7 +11722,7 @@
 
   function renderNpcProfileTabsV270(n) {
     if (!n || !world) return '';
-    if (typeof Engine.ensureWorldSystemsV270 === 'function' && !world._v270) Engine.ensureWorldSystemsV270(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
 
     const activeTab = uiState.npcProfileTabV270 || 'actions';
     const actionLogs = Array.isArray(n.actionLogV270) ? n.actionLogV270.slice(0, 20) : [];
@@ -11396,9 +11868,9 @@
   function renderNeedsWindowV270() {
     const box = document.getElementById('needsWindowBody');
     if (!box || !world) return;
-    if (typeof Engine.ensureWorldSystemsV270 === 'function' && !world._v270) Engine.ensureWorldSystemsV270(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
 
-    const selStateId = uiState.needsSelectedStateId || 'TH';
+    const selStateId = uiState.needsSelectedStateId || Object.keys(world.states).sort()[0];
     const st = world.states[selStateId] || world.states.TH || Object.values(world.states)[0];
     const globalTop = Engine.getTopNeedsV270(world, 'GLOBAL', 16);
     const stateNeeds = Engine.getTopNeedsV270(world, st.id, 16);
@@ -11504,7 +11976,7 @@
   function renderFoundersWindowV270() {
     const box = document.getElementById('foundersWindowBody');
     if (!box || !world) return;
-    if (typeof Engine.ensureWorldSystemsV270 === 'function' && !world._v270) Engine.ensureWorldSystemsV270(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
 
     const ent = world.entrepreneurV270 || { foundedFeed: [], stats: {} };
     const feed = ent.foundedFeed || [];
@@ -11623,7 +12095,7 @@
   function renderNextGenWindowV270() {
     const box = document.getElementById('nextgenWindowBody');
     if (!box || !world) return;
-    if (typeof Engine.ensureWorldSystemsV270 === 'function' && !world._v270) Engine.ensureWorldSystemsV270(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
 
     const lp = world.lifePathV270 || { trackCounts: {}, recentDecisions: [], switchFeed: [] };
     const youths = (world.youthV270 || []).filter((y) => y && !y.convertedNpcId);
@@ -11879,7 +12351,7 @@
   function renderPartiesWindow() {
     const box = document.getElementById('partiesWindowBody');
     if (!box || !world) return;
-    if (typeof Engine.ensurePartiesV260 === 'function') Engine.ensurePartiesV260(world);
+    // PR-304: pre-hydrated by Engine.hydrateAllWorldSubsystems (zero UI read-path mutation)
 
     const sub = uiState.partiesSubTab || 'parliament';
     const allStates = Object.values(world.states).filter((s) => s && !s.isExiled);
@@ -12124,7 +12596,7 @@
 
       const pathAId = uiState.partiesPathPartyId || defaultPartyId;
       const allHouses = Object.values(world.kinV250?.houses || {}).filter((h) => h && !h.extinct);
-      const pathBId = uiState.partiesPathHouseId || (allHouses[0] && allHouses[0].id) || 'TH';
+      const pathBId = uiState.partiesPathHouseId || (allHouses[0] && allHouses[0].id) || null;
       const pathExplanation = Engine.explainInfluenceV260
         ? Engine.explainInfluenceV260(world, { type: 'party', id: pathAId }, { type: 'house', id: pathBId })
         : '';
@@ -12488,7 +12960,7 @@
         switchMainTab(jt.getAttribute('data-jump-main-tab'));
       }
     });
-    document.getElementById('btnToggleAiTop')?.addEventListener('click', () => handleAct('toggleAI'));
+  
     renderControlStrips();
 
     document.getElementById('btnTogglePause')?.addEventListener('click', togglePause);
@@ -12543,7 +13015,20 @@
     }
 
     // Bind Bottom Navigation Bar & More Drawer (Part 2)
-    document.querySelectorAll('[data-bottom-nav]').forEach((btn) => {
+    // PR-305: Dynamic version badge binding & Escape-key close for drawers/modals
+  if (typeof document !== 'undefined') {
+    document.querySelectorAll('[data-version-badge]').forEach((el) => {
+      if (Engine && Engine.VERSION) el.textContent = 'v' + Engine.VERSION;
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        document.getElementById('bottomNavMoreDrawer')?.classList.add('hidden');
+        document.querySelectorAll('[role="dialog"]').forEach((m) => m.classList.add('hidden'));
+      }
+    });
+  }
+
+  document.querySelectorAll('[data-bottom-nav]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const targetTab = btn.getAttribute('data-bottom-nav');
         document.getElementById('bottomNavMoreDrawer')?.classList.add('hidden');

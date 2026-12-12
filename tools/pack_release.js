@@ -117,7 +117,7 @@ try {
     console.log('\nRunning full test suite inside clean extract (--run-tests)...');
     execFileSync(
       process.execPath,
-      ['--max-old-space-size=4096', path.join(verifyDir, 'tests/test_and_benchmark.js')],
+      ['--max-old-space-size=6144', path.join(verifyDir, 'tests/test_and_benchmark.js')],
       { cwd: verifyDir, stdio: 'inherit' }
     );
   }

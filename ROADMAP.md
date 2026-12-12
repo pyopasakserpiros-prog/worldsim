@@ -1,3 +1,29 @@
+# WORLD 2026 — ROADMAP UPDATE (v3.2.0 Completed)
+
+- **[COMPLETED] v3.2.0 — Deep NPC Decision & Human Core Mind Wiring (Waves 1–4)**
+  - Completed end-to-end 4-wave remediation wiring `npc.mind` (traits, values, drives, beliefs, affect, memories, relations, red lines, quirks, ideology6, and council aggregation) across every major autonomous pillar: Core Mind Kernel & Tier 0–2 unfreezing (Wave 1), War/Occupation/Capitulation/Alliance/Summit/Trade War/Migration (Wave 2), Domestic Crises/Coups/Scandals/Assassinations/Succession/Protests/Hostages/Kinship/Political Parties/Coalitions/Legislation (Wave 3), and Central Bank all 7 monetary ops (fixing `cbLogs>=4` bypass), Entrepreneurs, Youth Pipeline (`ensureHumanCoreV310` before life-path + `+14` education continuity), and all 9 Autonomous Agency hooks (Wave 4). Verified at `501/501` `npm test`, `91/91` targeted Human Core & Wave 1–4 regressions, `19/19` `test:qa`, `4/4` 20-Year Full Soak (`7,300` ticks, `0` exceptions, `0` NaN), `14/14` lint, and `31/31` Hard-Lock Invariants.
+
+# WORLD 2026 — ROADMAP UPDATE (v3.1.0 Completed)
+
+- **[COMPLETED] v3.1.0 — Human Core v3.1: Full-Depth Living Mind & Unified Decision Kernel**
+  - Implemented 10th engine module `09_human_core_v310.js` (`npc.mind` v31) with 9-step frozen decision kernel, 11 action-bound traits, 8 normalized values (sum 100), Sacred Red Lines, 8 Organic Drives (fixing `F4` satisfaction collapse), 6-Axis Ideology, Echo Chamber distortion, Executive Council Aggregator, Player Locks + `integrityScar` separation, Observer Mind Inspector & 2-Layer God-Sandbox Mind Editor (`495/495` `npm test`, `22/22` Human Core acceptance, `19/19` `test:qa`, `4/4` 20-Year Full Soak, `31/31` invariants).
+
+# WORLD 2026 — ROADMAP UPDATE (v3.0.0 Completed)
+
+- **[COMPLETED] v3.0.0 — Phase 4: Modular Engine, Save/Load v3, Performance & Unified Event Bus (`PR-401..PR-406`)**
+  - Collapsed 16-layer `stepDay` & 11-layer `migrateWorld` into single deterministic pipelines, unified `ENTITY_REGISTRY`, isolated `world._runtime` + Gzip Save/Load v3 (`< 3 MB`), added O(1) `world._idx` index manager, modularized `src/engine/` into 9 domain modules with safe build/lint/CI toolchain, and shipped `WorldEventBus` + 20-Year Full Soak QA harness.
+- **[READY FOR NEXT ERA] Wave 7 Living-World Expansions (`wave7_new_ideas_vision/`)** — Foundation is now 100% ready for post-v3.0.0 expansions via `WorldEventBus`.
+
+# WORLD 2026 — ROADMAP UPDATE (v2.9.0 Completed)
+
+- **[COMPLETED] v2.9.0 — Phase 3: Strict Neutrality, Permutation Symmetry & Pure Observer Polish (`PR-301..PR-305`)**
+  - Eliminated all `'TH'` & superpower cartel bias, neutralized Q1–Q4 array-order starvation (`0.12%` A/B reversed-key GDP divergence), removed magic spawns/rubber-bands, wired reactive threat AI & Edit Hub domino propagation, enforced Deep-Freeze read-path purity (`0` `Engine.ensure*/enrich*` in `src/ui.js`), added 1-step Edit Hub Undo, centralized Thai enum localization (`thEnum`), polished `360px+` mobile UX, and guaranteed `0` asymmetric edges across 474 cities (`483/483` `npm test` + `399/399` PR regression checks + `31/31` invariants).
+
+# WORLD 2026 — ROADMAP UPDATE (v2.8.0 Completed)
+
+- **[COMPLETED] v2.8.0 — Phase 2: Domino Conservation & Schema Harmonization (`PR-201..PR-206`)**
+  - Enforced economic, military, political, and territorial conservation; resolved 40+ cross-version schema drift bugs; unlocked 3 modulo deadlocks; wired all 12 `WEB_LINKS_V270` organically; hardened demographics, monarchy/exile/kinship, youth pipeline, and safe GC (`477/477` `npm test` + `303/303` PR regression checks + `31/31` invariants).
+
 # WORLD 2026 — ROADMAP UPDATE (v2.7.2 Completed)
 
 - **[COMPLETED] v2.7.2 — Phase 1: Stop-the-Bleeding Hotfix (`PR-101..PR-106`)**

@@ -1,13 +1,17 @@
 {
   "name": "world-2026",
-  "version": "2.7.2",
+  "version": "3.2.0",
   "private": true,
   "description": "WORLD 2026 — Observer-First Geopolitical, Economic, Political, Military, Dynastic & Living-NPC World Simulator",
   "scripts": {
-    "build": "node tools/build_index.js",
-    "check": "node --check src/engine.js && node --check src/geo_data.js && node --check src/ui.js && node --check tools/build_index.js && node --check tools/check_invariants.js && node --check tools/pack_release.js && node --check tests/test_and_benchmark.js",
+    "build": "node tools/build_engine.js && node tools/build_index.js",
+    "build:check": "node tools/build_engine.js --check && node tools/build_index.js --check",
+    "lint": "node tools/lint_hygiene.js",
+    "check": "node --check src/engine.js && node --check src/geo_data.js && node --check src/ui.js && node --check tools/build_engine.js && node --check tools/build_index.js && node --check tools/check_invariants.js && node --check tools/pack_release.js && node --check tools/lint_hygiene.js && node --check tests/test_and_benchmark.js && node --check tests/run_all.js",
     "check:invariants": "node tools/check_invariants.js",
-    "test": "node --max-old-space-size=4096 tests/test_and_benchmark.js",
+    "test": "node --max-old-space-size=6144 tests/test_and_benchmark.js",
+    "test:qa": "node --expose-gc --max-old-space-size=4096 tests/run_all.js --mode=pr",
+    "test:soak20": "node --expose-gc --max-old-space-size=4096 tests/run_all.js --suite=soak20",
     "serve": "python3 -m http.server 8080",
     "pack": "node tools/pack_release.js"
   }

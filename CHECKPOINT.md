@@ -1,3 +1,35 @@
+# WORLD 2026 — DEVELOPMENT CHECKPOINT (v3.2.0)
+
+- **Current Version**: `3.2.0` (`World2026_v3_2_0_Deep_NPC_Mind_Wiring.zip`)
+- **Milestone Completed**: **4-Wave Deep NPC Decision & Human Core Mind Wiring Remediation** across all 10 engine modules (`47,942` lines) — Wave 1 (Core Mind Kernel & Tier 0–2 Unfreezing), Wave 2 (War, Military & Diplomacy), Wave 3 (Domestic Politics, Parties, Coups, Kinship, Scandals, Assassinations & Protests), and Wave 4 (Central Bank all 7 ops + no `cbLogs>=4` bypass, Entrepreneurs, Youth Pipeline mind-before-lifepath + education continuity, and all 9 Autonomous Agency hooks).
+- **Automated Verification**: `501 / 501` `npm test` checks (`7.61 ms/day` 360d benchmark, `29.88 MB` initial raw JSON < 50 MB budget, Yearly Kin Cycle `7.30 ms`) + `91 / 91` Human Core & Wave 1–4 regression checks (`v310`: 22/22, `wave1`: 15/15, `wave2`: 18/18, `wave3`: 18/18, `wave4`: 18/18) + `19 / 19` `npm run test:qa` (`5.40 MB` 3-Year Gzip Save, `86.1 MB` Heap, `0` Deep-Freeze mutations) + `4 / 4` 20-Year Full Soak (`7,300` real `stepDay` ticks through `2045-12-31`, `22.99 ms/tick`, `123.5 MB` Heap, `10.84 MB` Gzip Save, `0` exceptions, `0` NaN) + `14 / 14` `npm run lint` + `31 / 31` Hard-Lock Invariants.
+
+# WORLD 2026 — DEVELOPMENT CHECKPOINT (v3.1.0)
+
+- **Current Version**: `3.1.0` (`World2026_v3_1_0_HumanCore.zip`)
+- **Milestone Completed**: **Human Core v3.1 — Full-Depth Living Mind** (`docs/HUMAN_CORE_V3_1_SPEC.md`), 10-module engine (`46,183` lines), Circle 1 & Circle 2 full decision wiring, Observer Mind Inspector & 2-Layer God-Sandbox Mind Editor in `src/ui.js`.
+- **Automated Verification**: `495 / 495` `npm test` checks (`7.15 ms/day` 360d benchmark, `29.78 MB` initial raw JSON < 50 MB budget) + `22 / 22` `tests/regression_v310_human_core.js` acceptance & counterfactual suite + `19 / 19` `npm run test:qa` (`4.46 MB` 3-Year Gzip Save, `76.0 MB` Heap, `0` Deep-Freeze mutations) + `4 / 4` 20-Year Full Soak (`7,300` real `stepDay` ticks, `18.14 ms/tick`, `103.1 MB` Heap, `8.09 MB` Gzip Save, `0` exceptions, `0` NaN) + `14 / 14` `npm run lint` + `31 / 31` Hard-Lock Invariants.
+
+# WORLD 2026 — DEVELOPMENT CHECKPOINT (v3.0.0)
+
+- **Current Version**: `3.0.0` (`World2026_v3_0_0_ModularEngine.zip`)
+- **All 4 Remediation Phases Complete (`PR-101..PR-406`)**: Phase 1 (`v2.7.2`), Phase 2 (`v2.8.0`), Phase 3 (`v2.9.0`), and Phase 4 (`v3.0.0`) completed and verified.
+- **Automated Verification**: `489 / 489` `npm test` checks + all 21 targeted PR regression suites (`pr101..pr406`) + `31 / 31` Hard-Lock Invariants + `tools/lint_hygiene.js` + `tests/run_all.js` (including Full `stepDay` 20-Year Soak: 7,300 ticks, 0 exceptions, 0 NaN).
+
+# WORLD 2026 — DEVELOPMENT CHECKPOINT (v2.9.0)
+
+- **Current Version**: `2.9.0` (`world2026_v2.9.0_StrictNeutrality`)
+- **Automated QA Checks**: **483 / 483 PASSED (100%)** (`477` v1.0–v2.8.0 checks + `6` `[V2.9.0]` checks) + **399 / 399** Phase 1–3 targeted regression checks (`regression_v272_pr101..106.js` + `regression_v280_pr201..206.js` + `regression_v290_pr301..305.js`) + **31 / 31** Hard-Lock Invariants
+- **360-Day Benchmark (`v2.9.0`)**: `2,177.97 ms` (`6.05 ms/day`, `3.85x` speedup vs v1.6 baseline, `98.1%` cognitive call reduction; Yearly Kin Cycle `5.20 ms`)
+- **Key Architectural Milestone**: Phase 3 Strict Neutrality, Permutation Symmetry & Pure Observer Polish complete (`PR-301..PR-305`) — zero `'TH'` bias, `0.12%` A/B reversed-key GDP divergence, zero magic spawns/rubber-bands, reactive threat AI, `0` `Engine.ensure*/enrich*` calls in `src/ui.js`, Deep-Freeze read-path purity, 1-step Edit Hub Undo, central `thEnum`, mobile `360px+` polish, and `0` asymmetric edges across 474 cities.
+
+# WORLD 2026 — DEVELOPMENT CHECKPOINT (v2.8.0)
+
+- **Current Version**: `2.8.0` (`World2026_v2_8_0_DominoConservation.zip`)
+- **Automated QA Checks**: **477 / 477 PASSED (100%)** (`471` v1.0–v2.7.2 checks + `5` `[V2.8.0]` checks) + **303 / 303** Phase 1 & Phase 2 targeted regression checks (`regression_v272_pr101..106.js` + `regression_v280_pr201..206.js`) + **31 / 31** Hard-Lock Invariants
+- **360-Day Benchmark (`v2.8.0`)**: `2,510.48 ms` (`6.97 ms/day`, `3.85x` speedup vs v1.6 baseline, `98.1%` cognitive call reduction; Yearly Kin Cycle `3.30 ms`, Needs Refresh `1 ms`, Weekly Founder Eval `1 ms`)
+- **Key Architectural Milestone**: Phase 2 Domino Conservation & Schema Harmonization complete (`PR-201..PR-206`) — economic/military/political/territorial conservation, 40+ cross-version schema drift fixes (zero `"undefined"`), 3 modulo deadlocks unlocked, all 12 `WEB_LINKS_V270` wired organically, safe NPC GC, and 100% 10-year soak pass.
+
 # WORLD 2026 — DEVELOPMENT CHECKPOINT (v2.7.2)
 
 - **Current Version**: `2.7.2` (`World2026_v2_7_2_StopTheBleeding.zip`)
